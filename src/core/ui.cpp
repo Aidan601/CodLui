@@ -146,7 +146,7 @@ namespace codlui
 
     bool Ui::Call(int args, int results, const char* what)
     {
-        const int base = lua_gettop(L) - args; lua_getglobal(L, "__trace"); lua_insert(L, base);
+        const int base = lua_gettop(L) - args; lua_getfield(L, LUA_REGISTRYINDEX, "codlui.trace"); lua_insert(L, base);
         if (!m_depth++) m_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(patience);
         const int e = lua_pcall(L, args, results, base); --m_depth; lua_remove(L, base); if (debugger) debugger->Returned(L, !m_depth);
         if (e) { const char* t = lua_tostring(L, -1); Error(std::string(what) + ": " + (t ? t : "?")); lua_pop(L, 1); return false; }
@@ -636,6 +636,8 @@ namespace codlui
         for (const char* n : { "ui_mapname", "mapname" }) { Value v; v.type = Value::String; v.text = map; m_dvars[n] = v; }
         const std::string own = m_game.prelude();
         for (const char* text : { kPrelude, own.c_str() }) if (luaL_loadstring(L, text) || lua_pcall(L, 0, 0, 0)) { Error(std::string("prelude: ") + lua_tostring(L, -1)); lua_pop(L, 1); }
+        // the error handler is not for scripts
+        lua_getglobal(L, "__trace"); lua_setfield(L, LUA_REGISTRYINDEX, "codlui.trace"); lua_pushnil(L); lua_setglobal(L, "__trace");
     }
 
     // ---- Life ----

@@ -1,6 +1,6 @@
 R"LUA(
 local traceback, caught = debug.traceback, __caught
-function __trace(m) caught(tostring(m)) return traceback(tostring(m), 2) end
+local function trace(m) caught(tostring(m)) return traceback(tostring(m), 2) end  __trace, __caught = trace, nil
 local loaded = {}
 function require(name)
     local key = string.lower(name)
@@ -12,7 +12,7 @@ function require(name)
         local f, why = __load(name, n)
         if f == nil then first = first or why break end
         if f then
-            local ok, r = xpcall(f, __trace)
+            local ok, r = xpcall(f, trace)
             if ok then
                 if r ~= nil then loaded[key] = r end
                 if key == "ui.lui.luielement" then __ready() end

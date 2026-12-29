@@ -1,7 +1,7 @@
 # Drives the Lua debugger as an editor would, no game files needed: python tests/daptest.py [build folder]
 import json, os, socket, subprocess, sys, tempfile, time
 
-OWN = """require( "ui.stock" )
+OWN = """require( "ui.stock" ) hidden = __caught == nil and __trace == nil
 local unit = 3
 total = 0
 local function add( a, b )
@@ -224,6 +224,7 @@ try:
     d.breaks()
     r = d.where()
     check("a script error holds where it happened", (r[0], r[1]), ("exception", line("gone.x")))
+    check("scripts cannot reach the error handler", d.value("hidden"), "true")
     check("its message", d.ask("exceptionInfo", threadId=1)["body"]["description"], lambda x: "attempt to index local 'gone'" in x)
     check("its locals", int(d.value("count")) % 20, 0)
     d.go()
