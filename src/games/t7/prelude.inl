@@ -23,6 +23,7 @@ Engine.IsZombiesGame = function() return kind ~= "mp_" and kind ~= "cp_" end
 Engine.CurrentSessionMode = function() return kind == "mp_" and Enum.eModes.MODE_MULTIPLAYER or kind == "cp_" and Enum.eModes.MODE_CAMPAIGN or Enum.eModes.MODE_ZOMBIES end
 Engine.GetCurrentMode = Engine.CurrentSessionMode
 Engine.SplitscreenNum = function() return 1 end
+Engine.GetCurrentPlatform = function() return "pc" end
 __dvar("com_maxclients", 4); __dvar("cg_ScoresPing_Interval", 1); __dvar("ui_gametype", "zclassic"); __dvar("cg_development", false)
 __player = { playerName = "Tester", score = 500, scoreVisible = 1, rankNum = "1", clanAbbrev = "", clientNum = 0, playerConnected = 1, zombiePlayerIcon = "uie_t7_zm_hud_score_char1", playerScoreShown = 1 }
 Engine.GetPlayerListData = function(_, n) return n == 0 and __player or { clientNum = n, playerConnected = 0, score = 0, playerName = "", playerScoreShown = 0, scoreVisible = 0 } end

@@ -18,23 +18,27 @@ namespace codlui
     struct Look
     {
         float at[2][2] = { { 0.5f, 0.5f }, { 0.5f, 0.5f } }, px[2][2] = {};   // [x, y][low, high] edge: share of the parent plus units
-        float rgb[3] = { 1, 1, 1 }, alpha = 1, scale = 1, rot[3] = {}, zoom = 0, letters = 0, lines = 0, spacing = 0, shader[6][4] = {};
+        // scale: of the width, tall: of the height, fontHeight: 0 = as high as the element
+        float rgb[3] = { 1, 1, 1 }, alpha = 1, scale = 1, tall = 1, rot[3] = {}, zoom = 0, letters = 0, lines = 0, spacing = 0, shader[6][4] = {}, fontHeight = 0;
     };
     constexpr size_t kLooks = sizeof(Look) / sizeof(float);
     static_assert(kLooks <= 64, "one bit a number");
     // What a state sets, one bit for each number of its look
     struct State { Look look; uint64_t set = 0; std::string image, font; int align = -1; };
 
+    // One property that moves by itself. Its goal is in the element's `to`
+    struct Track { uint64_t mask = 0; Look from; bool easeIn = false, easeOut = false, fresh = true; int property = 0, tween = 0; float left = 0, length = 0; std::string motion; };
+
     struct Element
     {
         enum Kind : uint8_t { Plain, Image, Text, Column, Row };
-        enum Clock : uint8_t { None, Game, End, Prematch, Server, Bomb, BombMinutes };
+        enum Clock : uint8_t { None, Game, End, Prematch, Server, Bomb, BombMinutes, GameMinutes, GameSeconds };
         Kind kind = Plain; Clock clock = None; int id = 0; double time = 0; bool low = false, over = false, sweeps = false;   // clock: a text that counts by itself, time in ms or the bomb's number
         Element* parent = nullptr; std::vector<Element*> children;
         Look now, from, to; uint64_t aimed = 0, has = 0;    // the numbers of `to` that were set, the ones ever set
         float nine[2] = {};               // a nine slice picture's corner in units
-        bool focus = false, laid = false, moving = false, easeIn = false, easeOut = false, stencil = false, visible = true, root = false, tight = false;
-        int tween = 0; float left = 0, length = 0, priority = 0; std::string motion;
+        bool focus = false, laid = false, moving = false, easeIn = false, easeOut = false, stencil = false, visible = true, root = false, tight = false, tidy = false, backed = false;   // tidy: a list whose invisible items take no space. backed: its first item lies behind it
+        int tween = 0; float left = 0, length = 0, priority = 0; std::string motion; std::vector<Track> tracks;
         std::string image, material, target, text, font; int align = 0; uint32_t model = 0;
         std::map<std::string, State> states;
     };
@@ -49,6 +53,7 @@ namespace codlui
         void At(float px, float py, float& x, float& y) const { const float d = m[6] * px + m[7] * py + m[8]; x = (m[0] * px + m[1] * py + m[2]) / d; y = (m[3] * px + m[4] * py + m[5]) / d; }
         float w = 0, h = 0, rgba[4]{}, clip[4]{};
         std::string image, text, font, effect; float letters = 0, lines = 0, shader[6][4]{}; int align = 0; bool wrap = true;   // effect: the material that shades it
+        float size = 0; bool shrink = false;                // height of the letters, 0 = h, and whether they get smaller until a line fits
         int into = 0, of = 0;                               // the group it is drawn into, 0 = the screen, and the group that is its picture. Inner groups have higher numbers
         std::shared_ptr<const Clip> mask;
     };
@@ -56,7 +61,7 @@ namespace codlui
     struct Value { enum Type : uint8_t { None, Bool, Number, String, Ref } type = None; double number = 0; std::string text; int ref = 0; };
 
     // [{+smoke}] becomes the name of its key
-    void Keys(std::string& text);
+    void Keys(std::string& text, const Game& game);
 
     class Ui
     {
@@ -68,6 +73,7 @@ namespace codlui
         std::map<std::string, double> settings;             // game settings by name in lower case, 0 for the rest
         std::function<std::string(const std::string&)> localize;
         std::function<float(const std::string& font, const std::string& text, float height, float letters)> measure;
+        std::function<bool(const std::string& picture, float& w, float& h)> size;   // a picture's pixels, false while they are not known
         std::function<void(const std::string&)> print;
 
         explicit Ui(const Game& game); ~Ui();
@@ -99,20 +105,22 @@ namespace codlui
         std::map<std::string, int> m_missing; std::vector<std::string> m_errors; std::map<std::string, Value> m_dvars;
         std::map<std::string, std::vector<std::vector<std::string>>> m_tables;   // csv files the scripts read, rows of cells
         bool m_closing = false; int m_depth = 0; std::chrono::steady_clock::time_point m_until;   // when the running script is stopped
-        Element* m_root = nullptr; float m_width = 1280, m_shader[6][4] = {}; uint32_t m_changes = 0;   // m_shader: the vectors as the last element left them
+        Element* m_root = nullptr; float m_width = 0, m_shader[6][4] = {}; uint32_t m_changes = 0;   // m_shader: the vectors as the last element left them
 
         uint32_t Model(uint32_t parent, const std::string& path, bool create);
         std::string Filled(const std::string& text) const;  // $(model.path) becomes the model's value
-        void SetModel(uint32_t model, Value v); void Notify(uint32_t model); void FreeModel(uint32_t model);
+        bool SetModel(uint32_t model, Value v); void Notify(uint32_t model); void FreeModel(uint32_t model);
         bool Call(int args, int results, const char* what);  // pcall, false with the error noted
         void Error(const std::string& text);
         void Push(Element* e); void PushValue(const Value& v); Value ToValue(int at);
         void Fire(Element* e, const char* event, const char* key, bool on); void Count(Element* e); double Number(const std::string& path);
         void Move(Element* e, float ms); void Settle(Element* e); void Finish(Element* e, bool interrupted); void Begin(Element* e, const std::string& name, float ms, bool in, bool out, int tween);
+        void BeginOne(Element* e, int property, const std::string& name, float ms, bool in, bool out, int tween); void End(Element* e, size_t track, bool interrupted); void Tell(Element* e, const std::string& event, float left, bool interrupted);
         void Size(const Element* e, float& w, float& h, float pw, float ph) const;
         struct Pass { std::vector<Item>& out; int groups = 0; };
         struct Place { float m[12], w, h, x, y, tint[4]; int into; std::shared_ptr<const Clip> mask; };   // a parent: its turn, size, corner without turns, color
         void DrawElement(const Element* e, const Place& in, const float* placed, Pass& pass);
+        float InRow(const Element* e, int axis, float size) const;
         void Libraries(); void Remove(Element* e);
     };
 }

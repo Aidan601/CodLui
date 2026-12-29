@@ -27,7 +27,7 @@ target_include_directories(codlui_third_party PUBLIC ${FT}/include)
 target_compile_definitions(codlui_third_party PRIVATE FT2_BUILD_LIBRARY _CRT_SECURE_NO_WARNINGS)
 target_compile_options(codlui_third_party PRIVATE /W0)
 
-add_library(codlui_objects OBJECT src/core/ui.cpp src/core/paint.cpp src/games/games.cpp src/games/t7/t7.cpp src/games/t7/compiled.cpp src/games/t7/assets.cpp)
+add_library(codlui_objects OBJECT src/core/ui.cpp src/core/paint.cpp src/games/games.cpp src/games/t7/t7.cpp src/games/t7/compiled.cpp src/games/t7/assets.cpp src/games/t8/t8.cpp src/games/t9/t9.cpp)
 target_include_directories(codlui_objects PRIVATE ${FT}/include)
 target_compile_definitions(codlui_objects PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_compile_options(codlui_objects PRIVATE /W3 /utf-8 /EHsc)

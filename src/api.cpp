@@ -74,6 +74,7 @@ extern "C"
             if (c->started) { c->error = "already started"; return false; } c->started = true;
             if (device && !c->painter.Start(device, c->error)) return false; c->draws = device != nullptr;
             if (c->draws) c->ui.measure = [c](const std::string& font, const std::string& text, float height, float letters) { return c->painter.Measure(font, text, height, letters); };
+            if (c->draws) c->ui.size = [c](const std::string& picture, float& w, float& h) { return c->painter.Size(picture, w, h); };
             return c->ui.Open(c->error);
         });
     }
@@ -102,7 +103,7 @@ extern "C"
         Safe(c, [&]
         {
             if (!c->draws || !context || width <= 0 || height <= 0) return false;
-            c->items.clear(); c->ui.Draw(c->items, 720 * width / height); c->painter.time = c->ui.now / 1000; c->painter.Draw(context, c->items, x, y, width, height); return true;
+            c->items.clear(); c->ui.Draw(c->items, c->painter.game.height * width / height); c->painter.time = c->ui.now / 1000; c->painter.Draw(context, c->items, x, y, width, height); return true;
         });
     }
 

@@ -11,6 +11,8 @@
 | `src/core/paint.cpp` | Direct3D 11 drawing: pictures, text, material effects, groups |
 | `src/core/game.h` | what the core asks of a game |
 | `src/games/t7/` | Black Ops III: engine models and functions, load order, script repairs, compiled scripts, enums, pictures, fonts, materials |
+| `src/games/t8/` | Black Ops 4: hashes and names, items, weapons, materials, stand-ins for its engine functions |
+| `src/games/t9/` | Black Ops Cold War: load order, data sources, icons and keys in texts, stand-ins for its engine functions. Materials are those of `t8` |
 
 ## Adding a game
 
@@ -19,6 +21,39 @@
 3. The layout, animation and text rules in the core were measured in Black Ops III only. Where another game differs, the rule moves from the core into `Game`.
 
 `isZombies`, `cell`, `tint` and `grain` are in `Game` because Black Ops III needed them. They are the first to change when a second game does not fit.
+
+What Black Ops 4 added to `Game`:
+
+| Field | Job |
+| ----- | --- |
+| `file` | a script's file when it is not the module's path |
+| `globals` | like `models`, under the global model |
+| `height` | units of a screen, top to bottom |
+| `keys` | command and key, before the usual ones |
+| `hashed` | the hash a text's name is listed under |
+| `afterShow` | Lua that runs once a menu is on the screen |
+| `textUp` | added to a text's size in pixels before it is cut to a whole number |
+| `lastSpace` | aligning counts the letter spacing after the last letter |
+| `cut` | begins the event of an animation that was ended early |
+
+What Black Ops Cold War added to the core, without effect on the others:
+
+| Part | Job |
+| ---- | --- |
+| `Element::fontHeight` | size of the letters apart from the box, 0 means the box |
+| `Element::tracks` | animations of single properties, `beginAnimation` takes the property as its last argument |
+| tween 4 | keeps the old value and jumps at the end, beside the types 0 to 3 of `t7.md` |
+| `Element::tidy` | a list whose invisible items take no space, the others only what they show |
+| `Element::backed` | such a list whose first item lies behind the others |
+| `Game::others` | fonts for letters that a text's own font lacks |
+| `Game::icon` | the picture of a `^BNAME^` in a text, and the back of a key when the name is empty |
+| `Game::drop` | how much lower a font's letters sit, in heights of the line |
+| `Game::zoom` | share of an element's zoom that shows |
+| `Game::data` | the engine's own data of a name as Lua, the prelude asks with `__data(name)`. Cold War: a script bundle by its name, `objective:<name>`, `list:<name>` for a list of bundles, `name:<text>` for the hash of a text as the scripts spell it, `hash:<hash><text>` for a hash that goes on over a text |
+| `Element::GameMinutes`, `GameSeconds` | the halves of the match clock |
+| `Game::light` | mixes what shows through as light. Needs a target of one sample and 8 bits a color, others are mixed as before |
+
+`Painter::lines` is the height of the screen text is measured for, 1080 unless set. The picture may have any size.
 
 ## Order
 
@@ -38,6 +73,9 @@ Some engine functions answer from the weapon or the match, which a HUD library d
 | `IsUnlimitedAmmoWeapon` | `host.unlimited` (bool) |
 | `IsWeaponType` | `host.weaponType` (text) |
 | bomb timers | `host.bombA`, `host.bombB` (server time in ms) |
+| flags and their markers, Cold War | `host.objective0` to `host.objective7`, see `t9.md` |
+| the round minimap, Cold War | `host.map`, `host.spot0` to `host.spot15`, see `t9.md` |
+| a line of the kill feed, Cold War | `host.kill`, see `t9.md` |
 
 - `startround` is a setting. Without it the round counter treats round 1 as a later one.
 - The stock ammo widget shows no numbers until `currentWeapon.equippedWeaponReference` and `currentWeapon.weapon` are set.
@@ -59,7 +97,7 @@ Some engine functions answer from the weapon or the match, which a HUD library d
 
 ## Safety
 
-A map's scripts are not trusted: no files, no processes, no `debug`, no loading of compiled chunks, and a call is stopped after 4 seconds.
+A map's scripts are not trusted: no files, no processes, no `debug`, no loading of compiled chunks, and a call is stopped after 4 seconds. The time it takes to read scripts does not count.
 
 ## Tests
 

@@ -38,7 +38,6 @@ namespace codlui
     namespace
     {
         constexpr UINT kMaxQuads = 4096, kAtlas = 2048;
-        constexpr float kMeant = 1.5f;       // pixels of a unit on a screen of 1080 lines, where letters and effects are measured
         constexpr int kField = 64, kBorder = 16, kFiner = 4;   // distance letters: pixels high, pixels around, samples a pixel
         constexpr int kMaxCuts = 4;
 
@@ -83,6 +82,7 @@ float nine(float x, float corner, float inner)                              // c
     float from = 0.5 - inner, low = max(corner, 1e-20) * from * 2;
     return x <= low ? x / low * from : x >= 1 - low ? 1 - (1 - x) / low * from : low < 0.5 ? (x - low) / (1 - 2 * low) * 2 * inner + from : 0;
 }
+float step2(float x, float to) { return 1 - soft((x - to + 0.0005) * 2000).x; }
 float3 group(float2 uv) { return t.SampleLevel(s, uv, 0).rgb; }
 float3 ghost(float2 uv, float2 at, int kind)
 {
@@ -96,16 +96,19 @@ float3 ghost(float2 uv, float2 at, int kind)
     if (kind == 14) [loop] for (int y = -5; y <= 5; ++y) [loop] for (int x = -5; x <= 5; ++x) sum += group(clamp(uv + o + by * float2(x, y), edge.xy, edge.zw)) / 121;
     return sum * v[1].x;
 }
-float4 ps(V i) : SV_Target
+float4 look(V i)
 {
     float2 uv = i.uv; int kind = (int)how.x; float2 at = i.p.xy + port.xy;
     [unroll] for (int n = 0; n < 4; ++n) { float3 q = float3(dot(cut[n * 3], float4(at, 1, 0)), dot(cut[n * 3 + 1], float4(at, 1, 0)), dot(cut[n * 3 + 2], float4(at, 1, 0))); if (n < (int)how.z) clip(q.z > 0 && all(q.xy >= 0) && all(q.xy <= q.z) ? 1 : -1); }
-    if (kind >= 20)
+    if (kind >= 20 && kind < 30)
     {
-        // letters: 20 coverage, 21 distance, 22 distance with a glow
+        // letters: 20 coverage, 21 distance, 22 distance with a glow, 23 with a glow of another color, 24 with an outline
         float a = t.Sample(s, uv).r; if (kind == 20) return float4(i.c.rgb, i.c.a * a);
         a = a * 2 - 1; float w = length(float2(ddx(a), ddy(a))), core = soft((a + w) / (2 * w)).x; if (kind == 21) return float4(i.c.rgb, i.c.a * core);
-        float band = saturate(soft((a + w + v[0].x) / (2 * w + v[0].x)).x / (1 - v[1].x)); return float4(i.c.rgb, i.c.a * ((1 - core) * band + core * v[2].x));
+        if (kind == 24) { float line2 = soft((a + v[0].x + w) / (2 * w)).x; return float4(lerp(v[1].rgb, i.c.rgb, core), i.c.a * lerp(line2 * v[1].a, 1, core)); }
+        float band = saturate(soft((a + w + v[0].x) / (2 * w + v[0].x)).x / (1 - v[1].x));
+        if (kind == 23) { float halo = (1 - core) * band, all = core + halo * v[2].a; return float4((core * i.c.rgb + halo * v[2].a * v[2].rgb) / max(all, 1e-4), i.c.a * all); }
+        return float4(i.c.rgb, i.c.a * ((1 - core) * band + core * v[2].x));
     }
     if (kind == 6 || kind == 13 || kind == 14)
     {
@@ -115,6 +118,12 @@ float4 ps(V i) : SV_Target
         float3 g = ghost(uv, at * port.zw, kind); o += g * float3(0.7, 0.7, 1); float a = saturate(max(2 * light, dot(g, float3(0.35, 0.5, 0.15))));
         if (v[4].x != 0) { float2 seed = frac(how.y * float2(81.2395, 17.348)); float3 grain = noise.Load(int3((int2)(at / max(v[4].y, 1e-3) + seed * 128) & 127, 0)).rgb; o += o * v[4].x * (2 * grain - 1); }
         return float4(saturate(o), a * i.c.a);
+    }
+    if (kind == 34)
+    {
+        // the soft scene behind, grayer by v0.x and tinted by v0.y, where the picture is
+        float3 sum = 0; [loop] for (int y = -2; y <= 2; ++y) [loop] for (int x = -2; x <= 2; ++x) sum += ramp.SampleLevel(s, (at + 2 * float2(x, y) * step.xy) * port.zw, 0).rgb / 25;
+        sum = lerp(sum, dot(sum, float3(0.2627, 0.678, 0.0593)), v[0].x); return float4(lerp(sum, i.c.rgb, v[0].y), i.c.a * t.SampleLevel(s, uv, 0).a);
     }
     if (kind == 15 || kind == 16 || kind == 8)
     {
@@ -129,7 +138,8 @@ float4 ps(V i) : SV_Target
     if (kind == 1) share2 = share(uv.x, v[0].x, v[1].x, v[1].y) * share(uv.y, v[2].x, v[3].x, v[3].y);
     if (kind == 2)
     {
-        float2 d = uv - float2(v[1].x, v[2].x); float a = atan2(d.x, d.y), w = v[3].x <= -1e-4 ? v[3].x : max(v[3].x, 1e-4); float2 e = 3.14159265 - 6.2831853 * v[0].xy;
+        float2 d = uv - float2(v[1].x, v[2].x); float a = atan2(d.x, d.y); if (v[0].z != 0) a = (frac(a / 6.2831853 + 0.5 - v[0].z) - 0.5) * 6.2831853;   // v0.z turns it
+        float w = v[3].x <= -1e-4 ? v[3].x : max(v[3].x, 1e-4); float2 e = 3.14159265 - 6.2831853 * v[0].xy;
         share2 = soft((a - e.x + w) / (2 * w)).x * soft((e.y - a + w) / (2 * w)).x;
         if (abs(v[3].y) >= 1e-4) share2 *= soft((a - e.x + v[3].y * 2) / (2 * v[3].y)).x;
     }
@@ -153,16 +163,51 @@ float4 ps(V i) : SV_Target
         // a hand about v1 going round, 0.5 is half the way
         float2 d = v[1].yx - uv.yx; float2 a = float2(atan2(abs(d.x), abs(d.y)), atan2(1 - abs(d.x), 1 - abs(d.y))); a = soft((a - v[0].x * 1.57079637 + 1e-4) * 5000); share2 = v[0].x < 0.5 ? 1 - a.x * a.y : (1 - a.x) * (1 - a.y);
     }
-    float4 c = (kind == 4 || kind == 9 || kind == 2 ? t.Sample(round, uv) : t.Sample(s, uv)) * i.c;
+    if (kind == 30) { share2 = soft((uv.x - v[1].x) * 2000).x * soft((uv.y - v[1].z) * 2000).x * step2(uv.x, v[1].y) * step2(uv.y, v[1].w); uv = frac(uv * v[0].xy); }
+    if (kind == 32) uv = frac(uv / max(v[0].xy, 1e-6));
+    if (kind == 33)
+    {
+        // the picture several times over, each with corners that keep their size, and only a part of the row
+        float2 px = max(fwidth(uv), 1e-6), a = soft((uv - v[2].xz) / px) * soft((v[2].yw - uv) / px); share2 = a.x * a.y;
+        float2 many = max(v[1].xy, 1), one = frac(uv * many), corner = min(v[0].xy * many, 0.4999); uv = float2(nine(one.x, corner.x, v[0].z), nine(one.y, corner.y, v[0].w));
+    }
+    if (kind == 35)
+    {
+        // a ring v0.x wide and v0.y from the edge, v1 is the box, v2 the fade inside and outside
+        float2 one = (uv - edge.xy) / max(edge.zw - edge.xy, 1e-6), at2 = (one - 0.5) * v[1].xy, high = abs(v[1].xy * 0.5 - v[0].y), low = abs(v[1].xy * 0.5 - v[0].y - v[0].x); float o2 = dot(at2 * at2 / max(high * high, 1e-6), 1), i2 = dot(at2 * at2 / max(low * low, 1e-6), 1);
+        share2 = o2 > 1 || i2 < 1 ? 0 : (1 - soft((o2 - 1 + v[2].y) / max(v[2].y, 1e-6)).x) * soft((i2 - 1) / max(v[2].x, 1e-6)).x;
+    }
+    if (kind == 36)
+    {
+        // a frame of v0 in the color v1 around the element's own
+        float2 px = max(fwidth(uv), 1e-6), a = soft((uv - v[0].xy) / px) * soft((1 - v[0].xy - uv) / px); float mid = a.x * a.y; return lerp(float4(v[1].rgb, v[1].a * i.c.a), i.c, mid);
+    }
+    if (kind == 38)
+    {
+        // a map about the point v0.xy, v0.zw of it for a unit, turned by the cosine and sine v1.xy, in a box of v1.z cut to the radius v1.w
+        float2 at2 = (uv - 0.5) * v[1].z; share2 = saturate((v[1].w - length(at2)) / max(fwidth(at2.x) + fwidth(at2.y), 1e-4) * 2 + 0.5);
+        uv = v[0].xy + float2(v[1].x * at2.x + v[1].y * at2.y, v[1].x * at2.y - v[1].y * at2.x) * v[0].zw;
+    }
+    if (kind == 37) uv = float2(nine(uv.x, v[0].x, v[0].z), nine(uv.y, v[0].y, v[0].w));
+    float4 c = (kind == 4 || kind == 9 || kind == 2 ? t.Sample(round, uv) : kind == 30 || kind == 32 || kind == 33 ? t.SampleLevel(s, uv, 0) : t.Sample(s, uv)) * i.c;
+    if (kind == 31) c *= v[0].x; if (kind == 37) c *= v[1].x;
     if (kind == 12) c.rgb += (1 - v[0].x) * (dot(c.rgb, float3(0.299, 0.587, 0.114)) - c.rgb);
     if (kind == 19) { float x = clamp(uv.x, 0.01, 0.99), m = v[2].x; c *= lerp(v[0], v[1], x < m ? 0.5 * x / m : 0.5 + 0.5 * (x - m) / (1 - m)); }
+    if (kind == 38 && (any(uv < 0) || any(uv > 1))) c.rgb = v[2].rgb;
+    if (kind == 39) { float4 q = t.Sample(s, uv); c.rgb = q.g + (q.r - q.g) * i.c.rgb; }   // red stands for the team's color
     c.a *= share2; if (how.w > 0) c.rgb = lerp(1, c.rgb, c.a); if (how.w < 0) c.rgb *= c.a;
     return c;
+}
+float4 ps(V i) : SV_Target { return look(i); }
+float4 light(V i) : SV_Target                                               // for a target that turns light into color itself
+{
+    float4 c = look(i); c.rgb = c.rgb <= 0.04045 ? c.rgb / 12.92 : pow(abs(c.rgb + 0.055) / 1.055, 2.4); return c;
 }
 )";
         struct Vertex { float x, y, w, u, v, c[4]; };
         struct Effect { float v[6][4], how[4], edge[4], step[4], port[4], cut[kMaxCuts * 3][4]; };
         // The console's color codes ^0 to ^7
+        constexpr float kInk = 0.08f;                          // the letter on a key, assumed
         const float kCodes[8][3] = { { 0, 0, 0 }, { 1, 0.2f, 0.2f }, { 0, 1, 0 }, { 1, 1, 0.5f }, { 0, 0, 1 }, { 0, 1, 1 }, { 1, 0.36f, 1 }, { 1, 1, 1 } };
     }
 
@@ -233,20 +278,23 @@ float4 ps(V i) : SV_Target
 
     struct Painter::Impl
     {
-        struct Face { std::string file; ComPtr<IDWriteFontFace1> face; float up = 0, down = 0, em = 1; FT_Face game = nullptr; std::shared_ptr<std::vector<BYTE>> bytes; };
+        float meant = 1.5f;   // pixels of a unit where letters and effects are measured
+        struct Face { std::string file; ComPtr<IDWriteFontFace1> face; float up = 0, down = 0, em = 1, drop = 0; FT_Face game = nullptr; std::shared_ptr<std::vector<BYTE>> bytes; };
         struct Texture { ComPtr<ID3D11ShaderResourceView> view; float w = 0, h = 0; };
+        struct Sign { Icon icon; std::string key; float wide = 0; };        // a picture in a text, `key` stands on it
         struct Glyph { float x = 0, y = 0, w = 0, h = 0, u = 0, v = 0; };   // its box from the pen on the line's top left, and its corner in the atlas
-        struct Pen { uint32_t point; UINT16 glyph; float at; int color; bool boxed = false; float x = 0, y = 0, w = 0, h = 0; };
+        struct Pen { uint32_t point; UINT16 glyph; float at; int color; bool boxed = false; float x = 0, y = 0, w = 0, h = 0; const Sign* sign = nullptr; const Face* face = nullptr; };
         struct Row { std::vector<Pen> pens; float wide = 0; };
         struct Target { ComPtr<ID3D11Texture2D> texture; ComPtr<ID3D11RenderTargetView> into; ComPtr<ID3D11ShaderResourceView> view; UINT w = 0, h = 0; uint64_t used = 0; bool taken = false; };
-        struct Letter { int color; uint32_t point; };
+        struct Letter { int color; uint32_t point; const Sign* sign = nullptr; };
+        std::map<std::string, std::unique_ptr<Sign>> signs;
 
         Painter* own = nullptr; Loader loader; uint64_t frame = 0;
         ComPtr<ID3D11Device> device; ComPtr<IDWriteFactory> write;
-        ComPtr<ID3D11VertexShader> vs; ComPtr<ID3D11PixelShader> ps; ComPtr<ID3D11InputLayout> layout; ComPtr<ID3D11Buffer> vertices, effect;
+        ComPtr<ID3D11VertexShader> vs; ComPtr<ID3D11PixelShader> ps, light; ComPtr<ID3D11InputLayout> layout; ComPtr<ID3D11Buffer> vertices, effect;
         ComPtr<ID3D11SamplerState> sampler, round; ComPtr<ID3D11BlendState> blends[2][Blends]; ComPtr<ID3D11DepthStencilState> depth; ComPtr<ID3D11RasterizerState> raster;
         FT_Library type = nullptr; std::map<std::string, Face> faces; std::unordered_map<std::string, Texture> images; std::vector<std::string> unknown; 
-        std::map<std::tuple<const Face*, UINT16, int>, Glyph> glyphs; ComPtr<ID3D11Texture2D> atlas, behind; ComPtr<ID3D11ShaderResourceView> atlasView, behindView; UINT penX = 1, penY = 1, tall = 0; bool full = false; std::vector<std::unique_ptr<Target>> targets;
+        std::map<std::tuple<const Face*, UINT16, int>, Glyph> glyphs; ComPtr<ID3D11Texture2D> atlas, behind, canvas; ComPtr<ID3D11RenderTargetView> canvasInto; ComPtr<ID3D11ShaderResourceView> atlasView, behindView; UINT penX = 1, penY = 1, tall = 0; bool full = false; std::vector<std::unique_ptr<Target>> targets;
 
         Texture Upload(const Bitmap& b) const
         {
@@ -277,7 +325,7 @@ float4 ps(V i) : SV_Target
         const Face& Font(const std::string& raw)
         {
             const std::string name = Lower(raw); const auto it = faces.find(name); if (it != faces.end()) return it->second;
-            Face f;
+            Face f; if (own->game.drop) f.drop = own->game.drop(name);
             // the game's files, its default font as the engine does, then one of Windows
             std::vector<std::wstring> tries = own->game.fonts(*own, name); const size_t real = tries.size();
             for (const std::wstring& f : own->stockFonts) tries.push_back(f + L"\\default.ttf");
@@ -315,8 +363,15 @@ float4 ps(V i) : SV_Target
             return !FT_Request_Size(f.game, &line) && !FT_Load_Glyph(f.game, glyph, own || height >= kField || FT_IS_FIXED_WIDTH(f.game) ? FT_LOAD_NO_BITMAP : FT_LOAD_NO_BITMAP | FT_LOAD_FORCE_AUTOHINT);
         }
 
+        // The game's font for a letter that the text's own font does not have, or that font again
+        const Face& Has(const Face& f, UINT32 point, UINT16& glyph)
+        {
+            for (const char* const* n = own->game.others; n && *n; ++n) { const Face& o = Font(*n); UINT16 g = 0; if (o.face && o.file[0] != '?' && SUCCEEDED(o.face->GetGlyphIndices(&point, 1, &g)) && g) { glyph = g; return o; } }
+            return f;
+        }
+
         // Pen places of a line in pixels, whole steps as the game's FreeType gives them
-        void Shape(const Face& f, const std::vector<Letter>& text, float height, float letters, bool field, Row& row) const
+        void Shape(const Face& f, const std::vector<Letter>& text, float height, float letters, bool field, Row& row)
         {
             row.pens.clear(); row.wide = 0; if (!f.face || text.empty()) return;
             const UINT32 n = UINT32(text.size()); std::vector<UINT32> points; for (const Letter& l : text) points.push_back(l.point); std::vector<UINT16> g(n); std::vector<INT32> wide(n), kern(n);
@@ -324,23 +379,37 @@ float4 ps(V i) : SV_Target
             const float scale = height / (f.up + f.down); float pen = 0;
             for (UINT32 i = 0; i < n; ++i)
             {
-                float step = (field ? std::floor(wide[i] * scale) : std::floor(wide[i] * scale + 0.5f)) + std::floor(kern[i] * scale + 0.5f);
-                Pen p{ points[i], g[i], pen, text[i].color }; if (Hinted(f, g[i], height, field)) { FT_Vector by{}; if (i + 1 < n) FT_Get_Kerning(f.game, g[i], g[i + 1], FT_KERNING_DEFAULT, &by); step = float(f.game->glyph->advance.x / 64 + by.x / 64); }
+                const Face& o = g[i] || text[i].sign || !own->game.others ? f : Has(f, points[i], g[i]); if (&o != &f) { o.face->GetDesignGlyphAdvances(1, &g[i], &wide[i], FALSE); kern[i] = 0; }
+                const float by = &o == &f ? scale : height / (o.up + o.down); float step = (field ? std::floor(wide[i] * by) : std::floor(wide[i] * by + 0.5f)) + std::floor(kern[i] * scale + 0.5f);
+                Pen p{ points[i], g[i], pen, text[i].color }; p.face = &o; if (Hinted(o, g[i], height, field)) { FT_Vector pair{}; if (i + 1 < n && &o == &f) FT_Get_Kerning(f.game, g[i], g[i + 1], FT_KERNING_DEFAULT, &pair); step = float(o.game->glyph->advance.x / 64 + pair.x / 64); }
                 // a distance letter fills whole pixels, plus its border
-                if (field && height < kField && f.game) { const FT_Glyph_Metrics& b = f.game->glyph->metrics; const float edge = height / kField * kBorder; p.boxed = b.width > 0; p.x = float(b.horiBearingX >> 6) - edge; p.y = float((f.game->size->metrics.ascender >> 6) - (b.horiBearingY >> 6)) - edge; p.w = float(b.width >> 6) + 2 * edge; p.h = float(b.height >> 6) + 2 * edge; }
+                if (field && height < kField && o.game) { const FT_Glyph_Metrics& b = o.game->glyph->metrics; const float edge = height / kField * kBorder; p.boxed = b.width > 0; p.x = float(b.horiBearingX >> 6) - edge; p.y = float((o.game->size->metrics.ascender >> 6) - (b.horiBearingY >> 6)) - edge; p.w = float(b.width >> 6) + 2 * edge; p.h = float(b.height >> 6) + 2 * edge; }
+                if ((p.sign = text[i].sign) != nullptr) { step = std::floor(p.sign->icon.wide * height + 0.5f); if (!p.sign->key.empty()) { const Icon& k = p.sign->icon; const float wide = Lay(Font(k.font), p.sign->key, std::floor(height * k.letter), 0, 0, false)[0].wide + height * k.high / 2; step = (std::max)(step, std::floor(wide)); } p.w = step; }
                 row.pens.push_back(p); pen += step + letters;
             }
             row.wide = pen - letters;
         }
 
-        // Lines as the game breaks them: at spaces, when a word passes the width. Widths are those of plain letters, a wrapped line keeps its last spacing
-        std::vector<Row> Lay(const Face& f, const std::string& raw, float height, float letters, float width, bool field) const
+        const Sign* Find(const std::string& name, bool key)
         {
-            std::vector<Row> out; std::vector<Letter> line, word; const std::wstring all = Wide(raw); int color = 7; const auto close = [&] { Row r; while (!line.empty() && line.back().point == L' ' && width > 0) line.pop_back(); Shape(f, line, height, letters, field, r); if (field && height < kField) { Row plain; Shape(f, line, height, letters, false, plain); r.wide = plain.wide; } if (width > 0 && !r.pens.empty()) r.wide += letters; out.push_back(std::move(r)); line.clear(); };
+            std::unique_ptr<Sign>& s = signs[(key ? "key " : "") + name]; if (!s) { s = std::make_unique<Sign>(); if (key) s->key = name; if (!own->game.icon(key ? "" : name, s->icon)) s->icon.picture.clear(); }
+            return s->icon.picture.empty() ? nullptr : s.get();
+        }
+
+        // Lines as the game breaks them: at spaces, when a word passes the width. Widths are those of plain letters, a wrapped line keeps its last spacing
+        std::vector<Row> Lay(const Face& f, const std::string& raw, float height, float letters, float width, bool field)
+        {
+            std::vector<Row> out; std::vector<Letter> line, word; const std::wstring all = Wide(raw); int color = 7; const auto close = [&] { Row r; while (!line.empty() && line.back().point == L' ' && width > 0) line.pop_back(); Shape(f, line, height, letters, field, r); if (field && height < kField) { Row plain; Shape(f, line, height, letters, false, plain); r.wide = plain.wide; } if (width > 0 && own->game.lastSpace && !r.pens.empty()) r.wide += letters; out.push_back(std::move(r)); line.clear(); };
             const auto put = [&] { if (!line.empty() && width > 0) { std::vector<Letter> both = line; both.insert(both.end(), word.begin(), word.end()); Row r; Shape(f, both, height, letters, height >= kField, r); if (int(r.wide + 0.5f) > int(width + 0.5f)) close(); } line.insert(line.end(), word.begin(), word.end()); word.clear(); };
             for (size_t i = 0; i < all.size(); ++i)
             {
-                uint32_t c = all[i]; if (c == L'^' && i + 1 < all.size() && iswalnum(all[i + 1])) { if (all[i + 1] >= L'0' && all[i + 1] <= L'9') color = (std::min)(int(all[i + 1] - L'0'), 7); ++i; continue; }
+                uint32_t c = all[i];
+                if (const bool key = c == kKeyBegin; own->game.icon && (key || (c == L'^' && i + 1 < all.size() && all[i + 1] == L'B')))
+                    if (const size_t end = all.find(key ? wchar_t(kKeyEnd) : L'^', i + 1); end != std::wstring::npos)
+                    {
+                        const Sign* s = Find(Narrow(all.substr(i + (key ? 1 : 2), end - i - (key ? 1 : 2))), key); i = end; if (s) word.push_back({ color, 0xFFFC, s }); continue;
+                    }
+                if (c == L'^' && i + 1 < all.size() && iswalnum(all[i + 1])) { if (all[i + 1] >= L'0' && all[i + 1] <= L'9') color = (std::min)(int(all[i + 1] - L'0'), 7); ++i; continue; }
                 if (c >= 0xD800 && c < 0xDC00 && i + 1 < all.size()) c = 0x10000 + ((c - 0xD800) << 10) + (all[++i] - 0xDC00);
                 if (c == L'\n') { put(); close(); } else if (c == L' ') { put(); line.push_back({ color, c }); } else word.push_back({ color, c });
             }
@@ -406,9 +475,24 @@ float4 ps(V i) : SV_Target
         Target* Group(UINT w, UINT h)
         {
             w = (w + 127) / 128 * 128; h = (h + 127) / 128 * 128; for (auto& t : targets) if (!t->taken && t->w == w && t->h == h) { t->taken = true; t->used = frame; return t.get(); }
-            auto t = std::make_unique<Target>(); t->w = w; t->h = h; t->taken = true; t->used = frame; D3D11_TEXTURE2D_DESC d{}; d.Width = w; d.Height = h; d.MipLevels = d.ArraySize = 1; d.Format = DXGI_FORMAT_R8G8B8A8_UNORM; d.SampleDesc.Count = 1; d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-            if (FAILED(device->CreateTexture2D(&d, nullptr, &t->texture)) || FAILED(device->CreateRenderTargetView(t->texture.Get(), nullptr, &t->into)) || FAILED(device->CreateShaderResourceView(t->texture.Get(), nullptr, &t->view))) return nullptr;
+            auto t = std::make_unique<Target>(); t->w = w; t->h = h; t->taken = true; t->used = frame; D3D11_TEXTURE2D_DESC d{}; d.Width = w; d.Height = h; d.MipLevels = d.ArraySize = 1; d.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS; d.SampleDesc.Count = 1; d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            const CD3D11_RENDER_TARGET_VIEW_DESC in(D3D11_RTV_DIMENSION_TEXTURE2D, own->game.light ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM); const CD3D11_SHADER_RESOURCE_VIEW_DESC out(D3D11_SRV_DIMENSION_TEXTURE2D, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 1);
+            if (FAILED(device->CreateTexture2D(&d, nullptr, &t->texture)) || FAILED(device->CreateRenderTargetView(t->texture.Get(), &in, &t->into)) || FAILED(device->CreateShaderResourceView(t->texture.Get(), &out, &t->view))) return nullptr;
             targets.push_back(std::move(t)); return targets.back().get();
+        }
+
+        // A copy of the target that blends light, false when the target cannot be copied so
+        bool Canvas(ID3D11DeviceContext* c, ID3D11RenderTargetView* into, ComPtr<ID3D11Texture2D>& from)
+        {
+            ComPtr<ID3D11Resource> r; if (!into) return false; into->GetResource(&r); if (FAILED(r.As(&from))) return false; D3D11_TEXTURE2D_DESC d{}, was{}; from->GetDesc(&d); D3D11_RENDER_TARGET_VIEW_DESC v{}; into->GetDesc(&v);
+            const bool red = v.Format == DXGI_FORMAT_R8G8B8A8_UNORM, blue = v.Format == DXGI_FORMAT_B8G8R8A8_UNORM; if ((!red && !blue) || d.SampleDesc.Count > 1 || d.ArraySize > 1 || v.Texture2D.MipSlice) return false;
+            d.Format = red ? DXGI_FORMAT_R8G8B8A8_TYPELESS : DXGI_FORMAT_B8G8R8A8_TYPELESS; if (canvas) canvas->GetDesc(&was);
+            if (!canvas || was.Width != d.Width || was.Height != d.Height || was.Format != d.Format)
+            {
+                d.MipLevels = 1; d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_RENDER_TARGET; d.CPUAccessFlags = d.MiscFlags = 0; canvas.Reset(); canvasInto.Reset(); const CD3D11_RENDER_TARGET_VIEW_DESC view(D3D11_RTV_DIMENSION_TEXTURE2D, red ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_B8G8R8A8_UNORM_SRGB);
+                if (FAILED(device->CreateTexture2D(&d, nullptr, &canvas)) || FAILED(device->CreateRenderTargetView(canvas.Get(), &view, &canvasInto))) { canvas.Reset(); return false; }
+            }
+            c->CopySubresourceRegion(canvas.Get(), 0, 0, 0, 0, from.Get(), 0, nullptr); return true;
         }
 
         // The picture as it is before the HUD, for the materials that blur it
@@ -433,9 +517,9 @@ float4 ps(V i) : SV_Target
 
     bool Painter::Start(ID3D11Device* device, std::string& error)
     {
-        m->device = device; ComPtr<ID3DBlob> v, p, why;
+        m->device = device; ComPtr<ID3DBlob> v, p, l, why;
         if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(m->write.GetAddressOf())))) { error = "DirectWrite did not start"; return false; }
-        if (FAILED(D3DCompile(kShader, sizeof kShader - 1, nullptr, nullptr, nullptr, "vs", "vs_4_0", 0, 0, &v, &why)) || FAILED(D3DCompile(kShader, sizeof kShader - 1, nullptr, nullptr, nullptr, "ps", "ps_4_0", 0, 0, &p, &why)))
+        if (FAILED(D3DCompile(kShader, sizeof kShader - 1, nullptr, nullptr, nullptr, "vs", "vs_4_0", 0, 0, &v, &why)) || FAILED(D3DCompile(kShader, sizeof kShader - 1, nullptr, nullptr, nullptr, "ps", "ps_4_0", 0, 0, &p, &why)) || FAILED(D3DCompile(kShader, sizeof kShader - 1, nullptr, nullptr, nullptr, "light", "ps_4_0", 0, 0, &l, &why)))
         { error = why ? static_cast<const char*>(why->GetBufferPointer()) : "the shaders did not compile"; return false; }
         const D3D11_INPUT_ELEMENT_DESC in[] = { { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 }, { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0 }, { "COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 20, D3D11_INPUT_PER_VERTEX_DATA, 0 } };
         D3D11_BUFFER_DESC b{}; b.ByteWidth = kMaxQuads * 6 * sizeof(Vertex); b.Usage = D3D11_USAGE_DYNAMIC; b.BindFlags = D3D11_BIND_VERTEX_BUFFER; b.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
@@ -450,7 +534,7 @@ float4 ps(V i) : SV_Target
         D3D11_TEXTURE2D_DESC a{}; a.Width = a.Height = kAtlas; a.MipLevels = a.ArraySize = 1; a.Format = DXGI_FORMAT_R8_UNORM; a.SampleDesc.Count = 1; a.BindFlags = D3D11_BIND_SHADER_RESOURCE;
         for (int alpha = 0; alpha < 2; ++alpha) for (int how = 0; how < Blends; ++how) if (!blend(alpha != 0, Blend(how))) { error = "a blend state was refused"; return false; }
         D3D11_RASTERIZER_DESC r{}; r.FillMode = D3D11_FILL_SOLID; r.CullMode = D3D11_CULL_NONE; r.ScissorEnable = TRUE;
-        const bool ok = SUCCEEDED(device->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &m->vs)) && SUCCEEDED(device->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &m->ps)) &&
+        const bool ok = SUCCEEDED(device->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &m->vs)) && SUCCEEDED(device->CreatePixelShader(p->GetBufferPointer(), p->GetBufferSize(), nullptr, &m->ps)) && SUCCEEDED(device->CreatePixelShader(l->GetBufferPointer(), l->GetBufferSize(), nullptr, &m->light)) &&
             SUCCEEDED(device->CreateInputLayout(in, 3, v->GetBufferPointer(), v->GetBufferSize(), &m->layout)) && SUCCEEDED(device->CreateBuffer(&b, nullptr, &m->vertices)) && SUCCEEDED(device->CreateSamplerState(&s, &m->sampler)) &&
             SUCCEEDED(device->CreateSamplerState(&wrap, &m->round)) && SUCCEEDED(device->CreateTexture2D(&a, nullptr, &m->atlas)) && SUCCEEDED(device->CreateShaderResourceView(m->atlas.Get(), nullptr, &m->atlasView)) && SUCCEEDED(device->CreateBuffer(&e, nullptr, &m->effect)) && SUCCEEDED(device->CreateDepthStencilState(&z, &m->depth)) && SUCCEEDED(device->CreateRasterizerState(&r, &m->raster));
         if (!ok) error = "a Direct3D object was refused"; return ok;
@@ -458,14 +542,16 @@ float4 ps(V i) : SV_Target
 
     float Painter::Measure(const std::string& font, const std::string& text, float height, float letters)
     {
-        if (!m->write || height <= 0) return 0; const float size = float(int(height * kMeant + 0.4987f)); float most = 0; if (size < 1) return 0;
-        for (const Impl::Row& r : m->Lay(m->Font(font), text, size, letters * kMeant, 0, size >= kField)) most = (std::max)(most, r.wide); return most / kMeant;
+        m->meant = lines / game.height; if (!m->write || height <= 0) return 0; const float size = float(int(height * m->meant + game.textUp)); float most = 0; if (size < 1) return 0;
+        for (const Impl::Row& r : m->Lay(m->Font(font), text, size, letters * m->meant, 0, size >= kField)) most = (std::max)(most, r.wide); return most / m->meant;
     }
+
+    bool Painter::Size(const std::string& picture, float& w, float& h) { const Impl::Texture& t = m->Image(picture); w = t.w; h = t.h; return w > 0; }
 
     void Painter::Draw(ID3D11DeviceContext* c, const std::vector<Item>& items, float x, float y, float w, float h)
     {
         if (!m->vs || w < 1 || h < 1) return;
-        ++m->frame; m->Collect(); const float k = h / 720, fine = h / 1080; std::vector<Vertex> out;
+        ++m->frame; m->Collect(); m->meant = lines / game.height; const float k = h / game.height, fine = h / lines; std::vector<Vertex> out;
         if (m->full) { m->glyphs.clear(); m->penX = m->penY = 1; m->tall = 0; m->full = false; }
         for (auto& t : m->targets) t->taken = false;
         m->targets.erase(std::remove_if(m->targets.begin(), m->targets.end(), [&](const auto& t) { return t->used + 120 < m->frame; }), m->targets.end());
@@ -481,7 +567,7 @@ float4 ps(V i) : SV_Target
         {
             if (!view || out.size() + 6 > kMaxQuads * 6 || size_t(i.into) >= rooms.size() || (i.into && !rooms[size_t(i.into)].target)) return;
             const Room& in = rooms[size_t(i.into)]; const float tw = i.into ? float(in.target->w) : w, th = i.into ? float(in.target->h) : h, dx = i.into ? kIn - in.x : 0, dy = i.into ? kIn - in.y : 0; ID3D11ShaderResourceView* second = nullptr;
-            Effect fx{}; const bool group = i.of > 0; fx.how[0] = float(by.kind); fx.how[3] = by.blend == Times ? 1.0f : by.blend == Less ? -1.0f : 0.0f; if (by.kind) memcpy(fx.v, i.shader, sizeof fx.v); if (by.kind == 3 || by.kind == 4 || (by.kind >= 6 && by.kind <= 14 && i.shader[4][0] != 0)) fx.how[1] = float(time);
+            Effect fx{}; const bool group = i.of > 0; fx.how[0] = float(by.kind); fx.edge[2] = fx.edge[3] = 1; fx.how[3] = by.blend == Times ? 1.0f : by.blend == Less ? -1.0f : 0.0f; if (by.kind) memcpy(fx.v, i.shader, sizeof fx.v); if (by.kind == 3 || by.kind == 4 || (by.kind >= 6 && by.kind <= 14 && i.shader[4][0] != 0)) fx.how[1] = float(time);
             fx.port[0] = (i.into ? 0 : -x) - dx; fx.port[1] = (i.into ? 0 : -y) - dy; fx.port[2] = 1 / w; fx.port[3] = 1 / h;
             if (group)
             {
@@ -489,7 +575,7 @@ float4 ps(V i) : SV_Target
                 const Room& mine = rooms[size_t(i.of)]; const float gw = float(mine.target->w), gh = float(mine.target->h), edge[4] = { kIn / gw, kIn / gh, (kIn + mine.w) / gw, (kIn + mine.h) / gh }; std::copy(edge, edge + 4, fx.edge); fx.step[0] = fine / gw; fx.step[1] = fine / gh; fx.step[2] = 1.6f * fx.step[0]; fx.step[3] = 1.5556f * fx.step[1];
                 if (by.kind == 6 || by.kind == 13 || by.kind == 14) second = m->Image(game.tint).view.Get();
             }
-            if (by.kind == 15 || by.kind == 8)
+            if (by.kind == 15 || by.kind == 8 || by.kind == 34)
             {
                 if (!asked) { asked = true; scene = m->Behind(c); } if (!scene) return; second = scene; D3D11_TEXTURE2D_DESC d; m->behind->GetDesc(&d); fx.port[2] = 1.0f / d.Width; fx.port[3] = 1.0f / d.Height; fx.port[0] += x; fx.port[1] += y; fx.step[0] = fx.step[1] = fine;
             }
@@ -504,30 +590,43 @@ float4 ps(V i) : SV_Target
             if (batches.empty() || !same(batches.back())) { batches.push_back({ view, second, by.blend, i.into, UINT(out.size()), fx }); hold.push_back(view); }
             const Vertex a = at(box[0], box[1], uv[0], uv[1]), b = at(box[2], box[1], uv[2], uv[1]), d = at(box[0], box[3], uv[0], uv[3]), e = at(box[2], box[3], uv[2], uv[3]); out.insert(out.end(), { a, b, d, d, b, e });
         };
-        for (const Item& i : items)
+        const std::function<void(const Item&)> show = [&](const Item& i)
         {
             const Material by = game.material(i.effect); const float all[4] = { 0, 0, i.w, i.h }, whole[4] = { 0, 0, 1, 1 };
-            if (i.of > 0) { const Room& r = rooms[size_t(i.of)]; if (r.target) { const float gw = float(r.target->w), gh = float(r.target->h), uv[4] = { kIn / gw, kIn / gh, (kIn + r.w) / gw, (kIn + r.h) / gh }; quad(i, by, r.target->view.Get(), all, uv, i.rgba); } continue; }
-            if (i.text.empty()) { quad(i, by, m->Image(i.image).view.Get(), all, whole, i.rgba); continue; }
+            if (i.of > 0) { const Room& r = rooms[size_t(i.of)]; if (r.target) { const float gw = float(r.target->w), gh = float(r.target->h), uv[4] = { kIn / gw, kIn / gh, (kIn + r.w) / gw, (kIn + r.h) / gh }; quad(i, by, r.target->view.Get(), all, uv, i.rgba); } return; }
+            if (i.text.empty()) { quad(i, by, m->Image(i.image).view.Get(), all, whole, i.rgba); return; }
             // steps are measured on a screen of 1080 lines, letters are made as high as the element is on this one
-            const float meant = float(int(i.h * kMeant + 0.4987f)); const int size = int(i.h * k + 0.4987f); if (meant < 1 || size < 2 || size > 1500) continue;
-            const Impl::Face& f = m->Font(i.font); const bool glow = by.kind == 22, field = glow || meant >= kField; const Material how{ "", glow ? 22 : field ? 21 : 20, glow || by.kind ? Over : by.blend }; const float made = field ? i.h / kField : i.h / size;
-            const auto rows = m->Lay(f, i.text, meant, i.letters * kMeant, i.wrap ? i.w * kMeant : 0, field); const float step = i.h + i.lines; float top = i.align & 16 ? -step * (rows.size() - 1) / 2 : i.align & 32 ? -step * (rows.size() - 1) : 0;
+            float high = i.size > 0 ? i.size : i.h; const Impl::Face& f = m->Font(i.font);
+            if (i.shrink && !i.wrap && i.w > 0) if (const float wide = Measure(i.font, i.text, high, i.letters); wide > i.w) high *= i.w / wide;
+            const float meant = float(int(high * m->meant + game.textUp)); const int size = int(high * k + game.textUp); if (meant < 1 || size < 2 || size > 1500) return; const bool glow = by.kind >= 22 && by.kind < 30, field = glow || meant >= kField; const Material how{ "", glow ? by.kind : field ? 21 : 20, glow || by.kind ? Over : by.blend }; const float made = field ? high / kField : high / size;
+            const auto rows = m->Lay(f, i.text, meant, i.letters * m->meant, i.wrap ? i.w * m->meant : 0, field); const float step = high + i.lines, rest = i.h - high - step * (rows.size() - 1); float top = i.align & 16 ? rest / 2 : i.align & 32 ? rest : 0;
             // a line begins on a whole pixel when nothing scales or turns it
             const auto snap = [&](float at) { const float p = at / i.m[8] * k; return (std::floor(p + 0.4987f) - p) / k; };
-            const bool plain = i.m[8] && std::fabs(i.m[0] / i.m[8] - 1) < 1e-3f && std::fabs(i.m[4] / i.m[8] - 1) < 1e-3f && std::fabs(i.m[1]) + std::fabs(i.m[3]) + std::fabs(i.m[6]) + std::fabs(i.m[7]) < 1e-4f; const float over = plain ? snap(i.m[2]) : 0; if (plain) top += snap(i.m[5]);
+            const bool plain = i.m[8] && std::fabs(i.m[0] / i.m[8] - 1) < 1e-3f && std::fabs(i.m[4] / i.m[8] - 1) < 1e-3f && std::fabs(i.m[1]) + std::fabs(i.m[3]) + std::fabs(i.m[6]) + std::fabs(i.m[7]) < 1e-4f; const float over = plain ? snap(i.m[2]) : 0; if (plain) top += snap(i.m[5]); if (f.drop) top += std::floor(f.drop * size + 0.5f) / k;
             for (const Impl::Row& row : rows)
             {
-                const float wide = row.wide / kMeant, left = over + (i.align & 2 ? (i.w - wide) / 2 : i.align & 4 ? i.w - wide : 0);
+                const float wide = row.wide / m->meant, left = over + (i.align & 2 ? (i.w - wide) / 2 : i.align & 4 ? i.w - wide : 0);
                 for (const Impl::Pen& p : row.pens)
                 {
-                    const Impl::Glyph* g = m->Letters(c, f, p.glyph, field ? 0 : size); if (!g || !g->w) continue;
-                    const float gx = left + p.at / kMeant + (p.boxed ? p.x / kMeant : g->x * made), gy = top + (p.boxed ? p.y / kMeant : g->y * made), box[4] = { gx, gy, gx + (p.boxed ? p.w / kMeant : g->w * made), gy + (p.boxed ? p.h / kMeant : g->h * made) }, uv[4] = { g->u / kAtlas, g->v / kAtlas, (g->u + g->w) / kAtlas, (g->v + g->h) / kAtlas };
+                    if (p.sign)
+                    {
+                        const Icon& n = p.sign->icon; const float tall = high * n.high, sx = left + p.at / m->meant, sy = top - f.drop * high + (high - tall) / 2, sw = p.w / m->meant, white[4] = { 1, 1, 1, i.rgba[3] }; const auto view = m->Image(n.picture).view.Get(); const bool key = !p.sign->key.empty();
+                        const float x[4] = { sx, sx + tall / 4, sx + sw - tall / 4, sx + sw }, u[4] = { 0, 0.25f, 0.75f, 1 };
+                        for (int part = 0; part < (key ? 3 : 1); ++part) { const float box[4] = { x[part], sy, x[key ? part + 1 : 3], sy + tall }, uv[4] = { u[part], 0, u[key ? part + 1 : 3], 1 }; quad(i, { "", 0, Over }, view, box, uv, white); }
+                        if (!key) continue;
+                        Item on = i; on.text = p.sign->key; on.font = n.font; on.size = high * n.letter; on.letters = 0; on.w = sw; on.h = tall; on.align = 2 | 16; on.wrap = on.shrink = false; on.rgba[0] = on.rgba[1] = on.rgba[2] = kInk;
+                        for (int row = 0; row < 9; row += 3) on.m[row + 2] += on.m[row] * sx + on.m[row + 1] * sy;
+                        show(on); continue;
+                    }
+                    const Impl::Face& o = *p.face; const Impl::Glyph* g = m->Letters(c, o, p.glyph, field ? 0 : size); if (!g || !g->w) continue;
+                    const float line = &o == &f ? 0 : std::floor((f.up / (f.up + f.down) - o.up / (o.up + o.down)) * size + 0.5f) / k;   // both fonts stand on one line
+                    const float gx = left + p.at / m->meant + (p.boxed ? p.x / m->meant : g->x * made), gy = top + line + (p.boxed ? p.y / m->meant : g->y * made), box[4] = { gx, gy, gx + (p.boxed ? p.w / m->meant : g->w * made), gy + (p.boxed ? p.h / m->meant : g->h * made) }, uv[4] = { g->u / kAtlas, g->v / kAtlas, (g->u + g->w) / kAtlas, (g->v + g->h) / kAtlas };
                     const float color[4] = { i.rgba[0] * kCodes[p.color][0], i.rgba[1] * kCodes[p.color][1], i.rgba[2] * kCodes[p.color][2], i.rgba[3] }; quad(i, how, m->atlasView.Get(), box, uv, color);
                 }
                 top += step;
             }
-        }
+        };
+        for (const Item& i : items) show(i);
         if (batches.empty()) return;
 
         // what the pass changes, as it was
@@ -540,8 +639,8 @@ float4 ps(V i) : SV_Target
         if (SUCCEEDED(c->Map(m->vertices.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &map)))
         {
             memcpy(map.pData, out.data(), out.size() * sizeof(Vertex)); c->Unmap(m->vertices.Get(), 0);
-            const UINT stride = sizeof(Vertex), zero = 0; ID3D11SamplerState* samplers[] = { m->sampler.Get(), m->round.Get() }; ID3D11ShaderResourceView* const none[3] = {};
-            c->IASetInputLayout(m->layout.Get()); c->IASetVertexBuffers(0, 1, m->vertices.GetAddressOf(), &stride, &zero); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); c->VSSetShader(m->vs.Get(), nullptr, 0); c->PSSetShader(m->ps.Get(), nullptr, 0);
+            const UINT stride = sizeof(Vertex), zero = 0; ID3D11SamplerState* samplers[] = { m->sampler.Get(), m->round.Get() }; ID3D11ShaderResourceView* const none[3] = {}; ComPtr<ID3D11Texture2D> under; const bool light = game.light && m->Canvas(c, was.into[0], under);
+            c->IASetInputLayout(m->layout.Get()); c->IASetVertexBuffers(0, 1, m->vertices.GetAddressOf(), &stride, &zero); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); c->VSSetShader(m->vs.Get(), nullptr, 0); c->PSSetShader((game.light ? m->light : m->ps).Get(), nullptr, 0);
             c->PSSetConstantBuffers(0, 1, m->effect.GetAddressOf()); c->GSSetShader(nullptr, nullptr, 0); c->HSSetShader(nullptr, nullptr, 0); c->DSSetShader(nullptr, nullptr, 0); c->PSSetSamplers(0, 2, samplers); c->OMSetDepthStencilState(m->depth.Get(), 0); c->RSSetState(m->raster.Get());
             // inner groups have higher numbers, the screen is 0
             for (int into = int(rooms.size()) - 1; into >= 0; --into)
@@ -552,7 +651,7 @@ float4 ps(V i) : SV_Target
                 {
                     const float clear[4] = {}; c->ClearRenderTargetView(room.target->into.Get(), clear); c->OMSetRenderTargets(1, room.target->into.GetAddressOf(), nullptr); port = { 0, 0, float(room.target->w), float(room.target->h), 0, 1 }; box = { LONG(kIn), LONG(kIn), LONG(kIn) + room.w, LONG(kIn) + room.h };
                 }
-                else c->OMSetRenderTargets(8, was.into, was.z.Get());
+                else if (light) { c->OMSetRenderTargets(1, m->canvasInto.GetAddressOf(), nullptr); } else { c->OMSetRenderTargets(8, was.into, was.z.Get()); c->PSSetShader(m->ps.Get(), nullptr, 0); }
                 c->RSSetViewports(1, &port); c->RSSetScissorRects(1, &box);
                 for (size_t n = 0; n < batches.size(); ++n)
                 {
@@ -561,7 +660,7 @@ float4 ps(V i) : SV_Target
                     c->OMSetBlendState(m->blends[into ? 1 : 0][b.blend].Get(), nullptr, 0xffffffff); c->PSSetShaderResources(0, 3, views); c->Draw(end - b.first, b.first);
                 }
             }
-            c->PSSetShaderResources(0, 3, none); c->OMSetRenderTargets(8, was.into, was.z.Get());
+            c->PSSetShaderResources(0, 3, none); c->OMSetRenderTargets(8, was.into, was.z.Get()); if (light) c->CopySubresourceRegion(under.Get(), 0, 0, 0, 0, m->canvas.Get(), 0, nullptr);
         }
         c->IASetInputLayout(was.layout.Get()); c->IASetVertexBuffers(0, 1, was.vb.GetAddressOf(), &was.stride, &was.offset); c->IASetPrimitiveTopology(was.top); c->VSSetShader(was.vs.Get(), nullptr, 0); c->PSSetShader(was.ps.Get(), nullptr, 0); c->GSSetShader(was.gs.Get(), nullptr, 0); c->HSSetShader(was.hs.Get(), nullptr, 0); c->DSSetShader(was.ds.Get(), nullptr, 0);
         c->PSSetConstantBuffers(0, 1, was.constants.GetAddressOf()); c->PSSetShaderResources(0, 3, was.view); c->PSSetSamplers(0, 2, was.sampler); c->OMSetBlendState(was.blend.Get(), was.factor, was.mask); c->OMSetDepthStencilState(was.depth.Get(), was.ref); c->RSSetState(was.raster.Get()); c->RSSetScissorRects(was.scissors, was.rect); c->RSSetViewports(was.ports, was.port);

@@ -25,3 +25,20 @@ The extracted scripts are decompiled and some lost code. `Mend` in `src/games/t7
 - Refused: INTRINSIC (31-36), struct and typed slot instructions (83 and up).
 - Numbers are 32 bit, so a compiled 698.39 reads 698.39398.
 - Safety: every count and index is checked, the chunk goes through Lua's own checker, same sandbox and time limit as source. Scripts cannot load compiled chunks themselves.
+
+## The same format in Black Ops II and 4
+
+`FromCompiledT6` and `FromCompiledT8` in the same file read them. Black Ops 4 runs in the library, see `t8.md`. For Black Ops II only the reader exists.
+
+| | Black Ops II (`t6`) | Black Ops III (`t7`) | Black Ops 4 (`t8`) |
+| - | ------------------- | -------------------- | ------------------ |
+| Header byte 5 | `0D` | `0E` | `0E` |
+| Header byte 8, size of a length | 4 | 8 | 8 |
+| Listed types | 13 | 13 | 14 |
+| Bit operators | none, every opcode from 60 up is 8 lower | yes | yes |
+| Constant 13 | none | none | a 64 bit name hash |
+
+- A name hash is FNV-1a 64 of the lowercase name without its top bit.
+- A name hash becomes the text `x64_` and 16 hex digits.
+- `NEWTABLE` holds how many listed (B) and named (C) fields the constructor had, as Lua's floating byte.
+- The Black Ops II reader was checked with one script.

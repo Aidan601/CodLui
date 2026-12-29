@@ -9,17 +9,10 @@ namespace codlui
     namespace
     {
         // What the engine creates itself, scripts only look these up
+        const char* const kZero[] = { "zmInventory", nullptr };
         const char* const kEngineModels[] = { "hudItems", "currentWeapon", "currentPrimaryOffhand", "currentSecondaryOffhand", "currentHeroWeapon", "UIVisibilityBit", "gameScore",
             "PlayerList", "scriptNotify", "deadSpectator", "zmhud", "zmInventory", "ZMInventory", "bgb_current", "bgb_display", "bgb_timer", "bgb_activations_remaining", "bgb_invalid_use",
             "bgb_one_shot_use", "demo", "interactivePrompt", "vehicle", "factions", "displayTop3Players", "scoreboard", "scoreboardInfo", "updateScoreboard", "luielement", "waypoints", "AmmoWidget", "playerConnected", "playerDisconnected", "hudItems", "playerAbilities", "worldSpaceIndicators", "profile", "fastRestart", nullptr };
-
-        std::string Prelude()
-        {
-            static const char kText[] =
-#include "prelude.inl"
-                ;
-            return kText;
-        }
 
         bool Zombies(const std::string& map) { return map.compare(0, 3, "zm_") == 0; }
 
@@ -162,10 +155,18 @@ namespace codlui
         }
     }
 
+            std::string t7::Prelude()
+            {
+                static const char kText[] =
+#include "prelude.inl"
+                    ;
+                return kText;
+            }
+
     const Game& T7()
     {
         // there is no gum pack, its panel would be an empty box
-        static const Game game = { "t7", "Call of Duty: Black Ops III", kEngineModels, "zmInventory", Prelude,
+        static const Game game = { "t7", "Call of Duty: Black Ops III", kEngineModels, kZero, t7::Prelude,
             "if CoD.BubbleGumPackInGame then CoD.BubbleGumPackInGame.new = function() return LUI.UIElement.new() end end",
             t7::IsCompiled, t7::FromCompiled, Mend, Start, Zombies, Cell, t7::Shaded, t7::OpenPictures, t7::FontFiles, "t7_hud_color_grad", "img_t7_hud_noise_urand" };
         return game;

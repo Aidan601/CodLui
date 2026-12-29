@@ -20,19 +20,22 @@ namespace codlui
 {
     namespace
     {
-        constexpr float kPi = 3.14159265f, kHeight = 720, kCamera = 1353.27f;   // units from the screen to the eye, kHeight / (2 tan)
-        constexpr float kZoom = kHeight / 1080;             // zoom counts pixels, a screen of 1080 lines is meant
+        constexpr float kPi = 3.14159265f, kCamera = 1353.27f / 720;   // from the screen to the eye in screen heights, 1 / (2 tan)
+        constexpr float kZoom = 1.0f / 1080;                // zoom counts pixels, a screen of 1080 lines is meant
         constexpr float kSeen = 0.0001f;                    // less alpha is not there
         constexpr int kMaxErrors = 200;
+        // alignment beyond left 1, center 2, right 4, top 8, middle 16, bottom 32. Games give these numbers in their prelude
+        constexpr int kShrink = 64, kNoWrap = 128, kShrinkWrap = 256, kWrap = 512, kAcross = kShrink | kNoWrap | kShrinkWrap | kWrap, kExtend = 1024, kDownShrink = 2048, kDown = kExtend | kDownShrink;
         const char kSelf = 0;                               // registry key of the Ui
         const char kLive = 0;                               // registry key of the table id -> element
 
         std::string Fold(std::string s) { for (char& c : s) c = char(tolower((unsigned char)c)); return s; }
         bool ReadFile(const std::string& path, std::string& out) { std::ifstream f(path, std::ios::binary); if (!f) return false; std::stringstream s; s << f.rdbuf(); out = s.str(); if (out.compare(0, 3, "\xEF\xBB\xBF") == 0) out.erase(0, 3); return true; }
 
-        float Eased(const Element& e, float t)
+        template <class T> float Eased(const T& e, float t)
         {
             if ((e.easeIn && t < 0.5f) || (e.easeOut && t > 0.5f)) t = (std::sin(kPi * (t - 0.5f)) + 1) / 2;
+            if (e.tween == 4) return 0;    // waits, then jumps
             if (e.tween == 1) return std::sin(-6.5f * kPi * (t + 1)) * std::pow(2.0f, -10 * t) + 1;
             if (e.tween == 2) { const float f = 1 - t; return 1 - (f * f * f - f * std::sin(f * kPi)); }
             if (e.tween == 3)
@@ -50,6 +53,7 @@ namespace codlui
         {
             const float* x = reinterpret_cast<const float*>(&a); const float* y = reinterpret_cast<const float*>(&b); float* z = reinterpret_cast<float*>(&o);
             for (size_t i = 0; i < kLooks; ++i) if (set >> i & 1) z[i] = x[i] + (y[i] - x[i]) * t;
+            if (set >> (&o.fontHeight - z) & 1) o.fontHeight = std::trunc(o.fontHeight);
             for (float* c : { &o.rgb[0], &o.rgb[1], &o.rgb[2], &o.alpha }) if (set >> (c - z) & 1) *c = (std::min)((std::max)(*c, 0.0f), 1.0f);
         }
         void Copy(Look& o, const Look& b, uint64_t set) { const float* y = reinterpret_cast<const float*>(&b); float* z = reinterpret_cast<float*>(&o); for (size_t i = 0; i < kLooks; ++i) if (set >> i & 1) z[i] = y[i]; }
@@ -80,12 +84,13 @@ namespace codlui
             uint32_t next = 0; for (uint32_t c : m_models[at].children) if (_stricmp(m_models[c].name.c_str(), name.c_str()) == 0) { next = c; break; }
             if (!next)
             {
-                bool own = create; if (!own && at == 2) for (const char* const* n = m_game.models; *n; ++n) own = own || _stricmp(name.c_str(), *n) == 0;
-                for (uint32_t up = at; !own && up; up = m_models[up].parent) if (m_models[up].parent == 2) for (const char* const* n = m_game.models; *n; ++n) own = own || _stricmp(m_models[up].name.c_str(), *n) == 0;
+                bool own = create; const auto listed = [&](uint32_t root, const std::string& top) { for (const char* const* n = root == 2 ? m_game.models : root == 1 ? m_game.globals : nullptr; n && *n; ++n) own = own || _stricmp(top.c_str(), *n) == 0; };
+                if (!own) listed(at, name);
+                for (uint32_t up = at; !own && up; up = m_models[up].parent) listed(m_models[up].parent, m_models[up].name);
                 if (!own) return 0;
                 if (m_freeModels.empty()) { next = uint32_t(m_models.size()); m_models.emplace_back(); } else { next = m_freeModels.back(); m_freeModels.pop_back(); }
                 m_models[next] = Node(); m_models[next].name = name; m_models[next].parent = at; m_models[next].used = true; m_models[at].children.push_back(next);
-                if (m_game.zeroUnder && _stricmp(m_models[at].name.c_str(), m_game.zeroUnder) == 0) { m_models[next].value.type = Value::Number; m_models[next].value.number = 0; }   // a clientfield begins at 0
+                for (uint32_t up = at; up; up = m_models[up].parent) for (const char* const* n = m_game.zeroUnder; n && *n; ++n) if (_stricmp(m_models[up].name.c_str(), *n) == 0) { m_models[next].value.type = Value::Number; m_models[next].value.number = 0; }   // a clientfield begins at 0
             }
             at = next;
         }
@@ -103,24 +108,26 @@ namespace codlui
     }
 
     // [{+smoke}] is the key of a command, the ones the game starts with
-    void Keys(std::string& t)
+    void Keys(std::string& t, const Game& game)
     {
         static const std::map<std::string, std::string> kKeys = { { "activate", "F" }, { "usereload", "F" }, { "reload", "R" }, { "attack", "MOUSE1" }, { "speed_throw", "MOUSE2" }, { "melee", "V" }, { "melee_zoom", "V" }, { "smoke", "Q" }, { "frag", "G" },
             { "gostand", "SPACE" }, { "breath_sprint", "SHIFT" }, { "stance", "C" }, { "weapnext_inventory", "1" }, { "actionslot 1", "3" }, { "actionslot 2", "4" }, { "actionslot 3", "5" }, { "actionslot 4", "6" } };
         for (size_t at; (at = t.find("[{")) != std::string::npos;)
         {
             const size_t end = t.find("}]", at); if (end == std::string::npos) break;
-            std::string k = t.substr(at + 2, end - at - 2); if (!k.empty() && k[0] == '+') k.erase(0, 1); const auto it = kKeys.find(k); t = t.substr(0, at) + (it == kKeys.end() ? k : it->second) + t.substr(end + 2);
+            std::string k = t.substr(at + 2, end - at - 2); if (!k.empty() && k[0] == '+') k.erase(0, 1);
+            for (const char* const* own = game.keys; own && *own; own += 2) if (k == own[0]) k = own[1];
+            const auto it = kKeys.find(k); if (it != kKeys.end()) k = it->second; if (game.icon && k[0] != '^') k = kKeyBegin + k + kKeyEnd; t = t.substr(0, at) + k + t.substr(end + 2);
         }
     }
 
-    void Ui::SetModel(uint32_t model, Value v)
+    bool Ui::SetModel(uint32_t model, Value v)
     {
-        if (!model || model >= m_models.size() || !m_models[model].used) return;
+        if (!model || model >= m_models.size() || !m_models[model].used) return false;
         Value& old = m_models[model].value;
-        if (old.type != Value::None && old.type == v.type && old.number == v.number && old.text == v.text && old.ref == v.ref) return;
+        if (old.type != Value::None && old.type == v.type && old.number == v.number && old.text == v.text && old.ref == v.ref) return false;
         if (old.type == Value::Ref) luaL_unref(L, LUA_REGISTRYINDEX, old.ref);
-        old = std::move(v); Notify(model);
+        old = std::move(v); Notify(model); return true;
     }
 
     void Ui::FreeModel(uint32_t model)
@@ -182,12 +189,44 @@ namespace codlui
         e->from = e->to = e->now; e->aimed = 0; e->motion = name; e->length = e->left = ms; e->easeIn = in; e->easeOut = out; e->tween = tween; e->moving = true;
     }
 
+    // The numbers a property has: all, left right, top bottom, color, alpha, scale, turns, zoom, shader vectors
+    static uint64_t Bits(int property)
+    {
+        static const Look l{}; const auto bits = [](const float* at, int n) { return ((uint64_t(1) << n) - 1) << (at - reinterpret_cast<const float*>(&l)); };
+        switch (property)
+        {
+        case 0: return ~uint64_t(0); case 1: return bits(l.at[0], 2) | bits(l.px[0], 2); case 2: return bits(l.at[1], 2) | bits(l.px[1], 2); case 3: return bits(l.rgb, 3); case 4: return bits(&l.alpha, 1); case 5: return bits(&l.scale, 2);
+        case 6: case 7: case 8: return bits(&l.rot[property - 6], 1); case 9: return bits(&l.zoom, 1);
+        case 21: return bits(&l.fontHeight, 1); default: return property >= 10 && property < 16 ? bits(l.shader[property - 10], 4) : 0;
+        }
+    }
+
+    void Ui::BeginOne(Element* e, int property, const std::string& name, float ms, bool in, bool out, int tween)
+    {
+        for (size_t i = 0; i < e->tracks.size(); ++i) if (e->tracks[i].property == property) { End(e, i, true); break; }
+        if (!e->moving) { e->to = e->now; e->aimed = 0; e->moving = true; }
+        Track t; t.mask = Bits(property); t.from = e->now; t.easeIn = in; t.easeOut = out; t.property = property; t.tween = tween; t.left = t.length = ms; t.motion = name; e->tracks.push_back(std::move(t));
+    }
+
+    void Ui::End(Element* e, size_t track, bool interrupted)
+    {
+        const Track t = std::move(e->tracks[track]); e->tracks.erase(e->tracks.begin() + track);
+        Copy(e->now, e->to, e->aimed & t.mask); e->aimed &= ~t.mask; if (e->tracks.empty()) e->moving = false; ++m_changes;
+        Tell(e, interrupted ? std::string(m_game.cut) + "keyframe" : "transition_complete_" + t.motion, t.left, interrupted);
+    }
+
     void Ui::Settle(Element* e) { Copy(e->now, e->to, e->aimed); e->moving = false; }
 
     void Ui::Finish(Element* e, bool interrupted)
     {
         if (!e->moving) return;
-        Settle(e); ++m_changes; const std::string event = "transition_complete_" + e->motion; const float left = e->left; e->left = e->length = 0;
+        if (!e->tracks.empty()) { Copy(e->now, e->to, e->aimed); e->aimed = 0; e->tracks.clear(); e->moving = false; ++m_changes; Tell(e, std::string(m_game.cut) + "keyframe", 0, true); return; }
+        Settle(e); ++m_changes; const std::string event = (interrupted ? m_game.cut : "transition_complete_") + e->motion; const float left = e->left; e->left = e->length = 0;
+        Tell(e, event, left, interrupted);
+    }
+
+    void Ui::Tell(Element* e, const std::string& event, float left, bool interrupted)
+    {
         const int top = lua_gettop(L); Push(e); if (!lua_isuserdata(L, -1)) { lua_settop(L, top); return; }
         lua_getfield(L, -1, "m_eventHandlers"); lua_getfield(L, -1, event.c_str());
         if (lua_isfunction(L, -1))
@@ -229,7 +268,9 @@ namespace codlui
         static void Put(Element* e, float* at, const float* v, int n)
         {
             Look& l = Aim(e); const uint64_t bits = ((uint64_t(1) << n) - 1) << (at - reinterpret_cast<float*>(&l));
-            std::copy(v, v + n, at); e->has |= bits; if (e->moving) e->aimed |= bits;
+            e->has |= bits; if (e->moving && e->tracks.empty()) e->aimed |= bits;
+            else if (e->moving) { uint64_t own = 0; for (const Track& t : e->tracks) own |= t.mask; e->aimed |= bits & own; const size_t first = at - reinterpret_cast<float*>(&l); for (int i = 0; i < n; ++i) if (!(own >> (first + i) & 1)) reinterpret_cast<float*>(&e->now)[first + i] = v[i]; }
+            std::copy(v, v + n, at);
         }
         static float N(lua_State* L, int at, float other = 0) { return lua_isnumber(L, at) ? float(lua_tonumber(L, at)) : lua_isboolean(L, at) ? float(lua_toboolean(L, at)) : other; }
         static std::string S(lua_State* L, int at) { return lua_isstring(L, at) ? lua_tostring(L, at) : ""; }
@@ -319,21 +360,22 @@ namespace codlui
         }
         static int Alpha(lua_State* L) { Put(E(L), &Look::alpha, N(L, 2, 1)); return 0; }
         static int GetAlpha(lua_State* L) { lua_pushnumber(L, Aim(E(L)).alpha); return 1; }
-        static int Scale(lua_State* L) { Put(E(L), &Look::scale, N(L, 2, 1)); return 0; }
-        static int GetScale(lua_State* L) { lua_pushnumber(L, Aim(E(L)).scale); return 1; }
+        static int Scale(lua_State* L) { Element* e = E(L); const float v[2] = { N(L, 2, 1), N(L, 3, N(L, 2, 1)) }; Put(e, &Aim(e).scale, v, 2); return 0; }
+        static int GetScale(lua_State* L) { lua_pushnumber(L, Aim(E(L)).scale); lua_pushnumber(L, Aim(E(L)).tall); return 2; }
         template <int axis> static int Rot(lua_State* L) { Element* e = E(L); const float v = N(L, 2); Put(e, &Aim(e).rot[axis], &v, 1); return 0; }
         template <int axis, int side, bool share> static int Edge(lua_State* L) { Element* e = E(L); Look& l = Aim(e); const float v = N(L, 2); Put(e, &(share ? l.at : l.px)[axis][side], &v, 1); return 0; }
         static int ScreenRect(lua_State* L)
         {
             // the box on screen, turns and scales left out
             Element* e = E(L); std::vector<Element*> up; for (Element* p = e; p; p = p->parent) up.push_back(p);
-            float x = 0, y = 0, w = U(L).m_width, h = kHeight; for (size_t i = up.size(); i-- > 0;) { const Look& l = up[i]->now; float nw, nh; U(L).Size(up[i], nw, nh, w, h); x += l.at[0][0] * w + l.px[0][0]; y += l.at[1][0] * h + l.px[1][0]; w = nw; h = nh; }
+            float x = 0, y = 0, w = U(L).m_width, h = U(L).m_game.height; for (size_t i = up.size(); i-- > 0;) { const Look& l = up[i]->now; float nw, nh; U(L).Size(up[i], nw, nh, w, h); x += l.at[0][0] * w + l.px[0][0]; y += l.at[1][0] * h + l.px[1][0]; w = nw; h = nh; }
             lua_pushnumber(L, x); lua_pushnumber(L, y); lua_pushnumber(L, x + w); lua_pushnumber(L, y + h); return 4;
         }
         static int Visible(lua_State* L) { bool on = true; for (const Element* e = E(L); e; e = e->parent) on = on && e->now.alpha > kSeen; lua_pushboolean(L, on); return 1; }
         static int GetImage(lua_State* L) { lua_pushstring(L, E(L)->image.c_str()); return 1; }
+        static int ImageSize(lua_State* L) { float w = 0, h = 0; if (!U(L).size || !U(L).size(E(L)->image, w, h)) w = h = 0; lua_pushnumber(L, w); lua_pushnumber(L, h); return 2; }
         static int GetPriority(lua_State* L) { lua_pushnumber(L, E(L)->priority); return 1; }
-        static int Fraction(lua_State* L) { const Element* e = E(L); lua_pushnumber(L, e->moving && e->length > 0 ? 1 - e->left / e->length : 1); return 1; }
+        static int Fraction(lua_State* L) { const Element* e = E(L); if (!e->tracks.empty()) { const Track& t = e->tracks[0]; lua_pushnumber(L, t.length > 0 ? 1 - t.left / t.length : 1); return 1; } lua_pushnumber(L, e->moving && e->length > 0 ? 1 - e->left / e->length : 1); return 1; }
         static int Zoom(lua_State* L) { Put(E(L), &Look::zoom, N(L, 2)); return 0; }
         static int Shader(lua_State* L) { Element* e = E(L); const int n = int(N(L, 2)); const float v[4] = { N(L, 3), N(L, 4), N(L, 5), N(L, 6) }; if (n >= 0 && n < 6) Put(e, Aim(e).shader[n], v, 4); return 0; }
         static int Letters(lua_State* L) { Put(E(L), &Look::letters, N(L, 2)); return 0; }
@@ -346,6 +388,8 @@ namespace codlui
         static int AsImage(lua_State* L) { return Kind(L, Element::Image); }
         static int Counts(lua_State* L, Element::Clock clock, double time) { Element* e = E(L); e->clock = clock; e->time = time; e->over = false; return 0; }
         static int AsGameTimer(lua_State* L) { return Counts(L, Element::Game, 0); }
+        static int AsGameMinutes(lua_State* L) { return Counts(L, Element::GameMinutes, 0); }
+        static int AsGameSeconds(lua_State* L) { return Counts(L, Element::GameSeconds, 0); }
         static int AsEndTimer(lua_State* L) { Kind(L, Element::Text); return Counts(L, Element::End, lua_tonumber(L, 2)); }
         static int AsServerTime(lua_State* L) { return Counts(L, Element::Server, lua_tonumber(L, 2)); }
         static int AsPrematchTimer(lua_State* L) { E(L)->sweeps = lua_toboolean(L, 3) != 0; return Counts(L, Element::Prematch, lua_tonumber(L, 2)); }
@@ -354,6 +398,8 @@ namespace codlui
         static int AsTight(lua_State* L) { E(L)->tight = true; return Kind(L, Element::Text); }
         static int AsColumn(lua_State* L) { return Kind(L, Element::Column); }
         static int AsRow(lua_State* L) { return Kind(L, Element::Row); }
+        static int AsTidyColumn(lua_State* L) { E(L)->tidy = true; E(L)->backed = lua_toboolean(L, 2) != 0; return AsColumn(L); }
+        static int AsTidyRow(lua_State* L) { E(L)->tidy = true; E(L)->backed = lua_toboolean(L, 2) != 0; return AsRow(L); }
         static int AsRoot(lua_State* L) { Element* e = E(L); e->root = true; U(L).m_root = e; return 0; }
         static int Spacing(lua_State* L) { Put(E(L), &Look::spacing, N(L, 2)); return 0; }
         static int SetImage(lua_State* L) { E(L)->image = S(L, 2); return 0; }
@@ -362,14 +408,17 @@ namespace codlui
         static int SetText(lua_State* L) { E(L)->text = S(L, 2); return 0; }
         static int GetText(lua_State* L) { lua_pushstring(L, E(L)->text.c_str()); return 1; }
         static int Font(lua_State* L) { E(L)->font = S(L, 2); return 0; }
-        static int Align(lua_State* L) { int& a = E(L)->align; const int n = int(N(L, 2)); if (n & 7 || lua_isnil(L, 2)) a &= ~7; if (n & 56) a &= ~56; a |= n; return 0; }
-        static float TextWide(const Ui& u, const Element* e, std::string t, float h) { Keys(t); return u.measure ? u.measure(e->font, t, h, e->now.letters) : float(t.size()) * h * 0.5f; }
-        static float High(Element* e) { const Look& l = Aim(e); return l.px[1][1] - l.px[1][0]; }
+        static int Align(lua_State* L) { int& a = E(L)->align; const int n = int(N(L, 2)); if (n & 7 || lua_isnil(L, 2)) a &= ~7; if (n & 56) a &= ~56; if (n & kAcross) a &= ~kAcross; if (n & kDown) a &= ~kDown; a |= n; return 0; }
+        static int FontHeight(lua_State* L) { Put(E(L), &Look::fontHeight, N(L, 2)); return 0; }
+        static int Away(lua_State* L) { E(L)->visible = lua_isboolean(L, 2) && !lua_toboolean(L, 2); return 0; }   // the engine shows it in the world, and nothing is there. False brings it back
+        static int GetAlign(lua_State* L) { lua_pushinteger(L, E(L)->align); return 1; }
+        static float TextWide(const Ui& u, const Element* e, std::string t, float h) { Keys(t, u.m_game); return u.measure ? u.measure(e->font, t, h, e->now.letters) : float(t.size()) * h * 0.5f; }
+        static float High(Element* e) { const Look& l = Aim(e); if (l.fontHeight > 0) return l.fontHeight; return l.px[1][1] - l.px[1][0]; }
         static int TextWidth(lua_State* L) { Element* e = E(L); lua_pushnumber(L, TextWide(U(L), e, lua_isstring(L, 2) ? S(L, 2) : e->text, High(e))); return 1; }
         static int TextSize(lua_State* L) { Element* e = E(L); lua_pushnumber(L, TextWide(U(L), e, e->text, High(e))); lua_pushnumber(L, High(e)); return 2; }
 
         // ---- Animation ----
-        static int BeginAnimation(lua_State* L) { Element* e = E(L); U(L).Begin(e, S(L, 2), N(L, 3), lua_toboolean(L, 4) != 0, lua_toboolean(L, 5) != 0, int(N(L, 6))); return 0; }
+        static int BeginAnimation(lua_State* L) { Element* e = E(L); if (lua_isnumber(L, 7)) U(L).BeginOne(e, int(N(L, 7)), S(L, 2), N(L, 3), lua_toboolean(L, 4) != 0, lua_toboolean(L, 5) != 0, int(N(L, 6))); else U(L).Begin(e, S(L, 2), N(L, 3), lua_toboolean(L, 4) != 0, lua_toboolean(L, 5) != 0, int(N(L, 6))); return 0; }
         static int CompleteAnimation(lua_State* L) { U(L).Finish(E(L), true); return 0; }
         static int RegisterState(lua_State* L)
         {
@@ -399,7 +448,7 @@ namespace codlui
         static int CreateModel(lua_State* L) { return PushModel(L, U(L).Model(M(L, 1), S(L, 2), true)); }
         static int GlobalModel(lua_State* L) { return PushModel(L, 1); }
         static int ControllerModel(lua_State* L) { return PushModel(L, 2); }
-        static int SetModelValue(lua_State* L) { Ui& u = U(L); u.SetModel(M(L, 1), u.ToValue(2)); return 0; }
+        static int SetModelValue(lua_State* L) { Ui& u = U(L); lua_pushboolean(L, u.SetModel(M(L, 1), u.ToValue(2))); return 1; }   // whether the value changed
         static int GetModelValue(lua_State* L) { Ui& u = U(L); const uint32_t m = M(L, 1); if (!m || m >= u.m_models.size()) return 0; u.PushValue(u.m_models[m].value); return 1; }
         static int ForceNotify(lua_State* L) { Ui& u = U(L); const uint32_t m = M(L, 1); if (m && m < u.m_models.size()) u.Notify(m); return 0; }
         static int FreeModel(lua_State* L) { U(L).FreeModel(M(L, 1)); return 0; }
@@ -435,9 +484,17 @@ namespace codlui
         // ---- Engine ----
         static int Localize(lua_State* L)
         {
-            Ui& u = U(L); std::string t = u.localize ? u.localize(S(L, 1)) : S(L, 1);
+            Ui& u = U(L); const std::string name = S(L, 1); std::string t = u.localize ? u.localize(name) : name;
+            if (t == name && u.localize && u.m_game.hashed && !name.empty()) { const std::string hash = u.m_game.hashed(name); t = u.localize(hash); if (t == hash) t = name; }
             for (int i = 2; i <= lua_gettop(L); ++i) { const std::string mark = "&&" + std::to_string(i - 1); for (size_t at; (at = t.find(mark)) != std::string::npos;) t.replace(at, mark.size(), S(L, i)); }
             lua_pushlstring(L, t.data(), t.size()); return 1;
+        }
+        // The key of a text, not its translation: scripts compare it. Hashed where the game hashes its keys
+        static int Key(lua_State* L)
+        {
+            Ui& u = U(L); std::string name = S(L, 1);
+            if (u.localize && u.m_game.hashed && !name.empty()) { const std::string hash = u.m_game.hashed(name); if (u.localize(hash) != hash) name = hash; }
+            lua_pushlstring(L, name.data(), name.size()); return 1;
         }
         static int Upper(lua_State* L) { std::string t = S(L, 1); for (char& c : t) c = char(toupper((unsigned char)c)); lua_pushstring(L, t.c_str()); return 1; }
         static int Map(lua_State* L) { lua_pushstring(L, U(L).map.c_str()); return 1; }
@@ -486,14 +543,16 @@ namespace codlui
         {
             Ui& u = U(L); const uint32_t m = u.Model(2, "UIVisibilityBit." + S(L, 2), true); const Value& v = u.m_models[m].value; lua_pushboolean(L, v.type != Value::None && v.number != 0); return 1;
         }
-        static int SafeArea(lua_State* L) { const float w = U(L).m_width; lua_pushnumber(L, -w / 2); lua_pushnumber(L, -kHeight / 2); lua_pushnumber(L, w / 2); lua_pushnumber(L, kHeight / 2); return 4; }
+        static int SafeArea(lua_State* L) { const float w = U(L).m_width; lua_pushnumber(L, -w / 2); lua_pushnumber(L, -U(L).m_game.height / 2); lua_pushnumber(L, w / 2); lua_pushnumber(L, U(L).m_game.height / 2); return 4; }
         static int Same(lua_State* L) { lua_settop(L, 1); if (!lua_isstring(L, 1)) lua_pushstring(L, ""); return 1; }
         static int Print(lua_State* L) { Ui& u = U(L); if (u.print) u.print(S(L, 1)); return 0; }
         static int Miss(lua_State* L) { ++U(L).m_missing[S(L, 1)]; return 0; }
         static int Load(lua_State* L)
         {
-            Ui& u = U(L); std::string path = S(L, 1), text; std::replace(path.begin(), path.end(), '.', '\\'); path += ".lua";
+            Ui& u = U(L); std::string path = S(L, 1), text; if (u.m_game.file) path = u.m_game.file(path); else std::replace(path.begin(), path.end(), '.', '\\'); path += ".lua";
             int nth = int(N(L, 2, 1)); std::string why = nth > 1 ? "" : "no file";
+            // a slow disk is not the script's fault
+            struct Pause { Ui& u; std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now(); ~Pause() { u.m_until += std::chrono::steady_clock::now() - from; } } pause{ u };
             for (size_t i = 0; i < (u.roots.size() + u.stock.size()) * 2; ++i)
             {
                 // the source comes before the compiled script of the same folder
@@ -530,20 +589,20 @@ namespace codlui
             { "setRGB", Natives::Rgb }, { "setAlpha", Natives::Alpha }, { "getAlpha", Natives::GetAlpha }, { "setScale", Natives::Scale }, { "getScale", Natives::GetScale },
             { "setXRot", Natives::Rot<0> }, { "setYRot", Natives::Rot<1> }, { "setZRot", Natives::Rot<2> }, { "setZoom", Natives::Zoom }, { "setShaderVector", Natives::Shader }, { "setLetterSpacing", Natives::Letters }, { "setLineSpacing", Natives::Lines }, { "setupNineSliceShader", Natives::NineSlice },
             { "setUseStencil", Natives::Stencil }, { "setupUIImage", Natives::AsImage }, { "setupUIStreamedImage", Natives::AsImage }, { "setupUIText", Natives::AsText }, { "setupUITextUncached", Natives::AsText },
-            { "setupGameTimer", Natives::AsGameTimer }, { "setupGameTimerZombie", Natives::AsGameTimer }, { "setupEndTimer", Natives::AsEndTimer }, { "setupServerTime", Natives::AsServerTime }, { "setupPrematchTimer", Natives::AsPrematchTimer }, { "setupBombTimer", Natives::AsBombTimer },
-            { "setupUITightText", Natives::AsTight }, { "setupUIVerticalList", Natives::AsColumn }, { "setupUIHorizontalList", Natives::AsRow }, { "setRoot", Natives::AsRoot }, { "setSpacing", Natives::Spacing },
+            { "setupGameTimer", Natives::AsGameTimer }, { "setupGameTimerMinutes", Natives::AsGameMinutes }, { "setupGameTimerSeconds", Natives::AsGameSeconds }, { "setupGameTimerZombie", Natives::AsGameTimer }, { "setupEndTimer", Natives::AsEndTimer }, { "setupServerTime", Natives::AsServerTime }, { "setupPrematchTimer", Natives::AsPrematchTimer }, { "setupBombTimer", Natives::AsBombTimer },
+            { "setupUITightText", Natives::AsTight }, { "setupUIVerticalList", Natives::AsColumn }, { "setupUIHorizontalList", Natives::AsRow }, { "setupResizingUIVerticalList", Natives::AsTidyColumn }, { "setupResizingUIHorizontalList", Natives::AsTidyRow }, { "setRoot", Natives::AsRoot }, { "setSpacing", Natives::Spacing },
             { "setImage", Natives::SetImage }, { "setMaterial", Natives::SetMaterial }, { "setRFTMaterial", Natives::SetTarget }, { "setTextInC", Natives::SetText }, { "getTextFromC", Natives::GetText },
-            { "setTTF", Natives::Font }, { "setFont", Natives::Font }, { "setAlignment", Natives::Align }, { "getTextWidth", Natives::TextWidth }, { "getGlobalTextWidth", Natives::TextWidth }, { "getTextWidthAndHeight", Natives::TextSize },
+            { "setTTF", Natives::Font }, { "setFont", Natives::Font }, { "__away", Natives::Away }, { "setAlignment", Natives::Align }, { "setFontHeight", Natives::FontHeight }, { "getAlignment", Natives::GetAlign }, { "getTextWidth", Natives::TextWidth }, { "getGlobalTextWidth", Natives::TextWidth }, { "getTextWidthAndHeight", Natives::TextSize },
             { "beginAnimation", Natives::BeginAnimation }, { "completeAnimation", Natives::CompleteAnimation }, { "registerAnimationState", Natives::RegisterState }, { "animateToState", Natives::AnimateToState },
             { "subscribeToModel", Natives::Subscribe }, { "removeSubscription", Natives::Unsubscribe }, { "unsubscribeFromAllModelsInC", Natives::UnsubscribeAll }, { "setModelInC", Natives::SetElementModel },
             { "getModel", Natives::GetElementModel }, { "setLayoutCached", Natives::Nothing }, { "getNextRect", Natives::LocalRect }, { "getRect", Natives::ScreenRect }, { "isInFocus", Natives::InFocus }, { "setFocus", Natives::Focus }, { "isVisible", Natives::Visible },
-            { "getImage", Natives::GetImage }, { "getImageName", Natives::GetImage }, { "getPriority", Natives::GetPriority }, { "getAnimationFraction", Natives::Fraction },
+            { "getImage", Natives::GetImage }, { "getImageName", Natives::GetImage }, { "getImageDimensions", Natives::ImageSize }, { "getPriority", Natives::GetPriority }, { "getAnimationFraction", Natives::Fraction },
             { "setLeftPx", Natives::Edge<0, 0, false> }, { "setRightPx", Natives::Edge<0, 1, false> }, { "setTopPx", Natives::Edge<1, 0, false> }, { "setBottomPx", Natives::Edge<1, 1, false> },
             { "setLeftPt", Natives::Edge<0, 0, true> }, { "setRightPt", Natives::Edge<0, 1, true> }, { "setTopPt", Natives::Edge<1, 0, true> }, { "setBottomPt", Natives::Edge<1, 1, true> }, { nullptr, nullptr } };
         static const luaL_Reg engine[] = {
             { "GetModel", Natives::GetModel }, { "CreateModel", Natives::CreateModel }, { "GetGlobalModel", Natives::GlobalModel }, { "GetModelForController", Natives::ControllerModel },
             { "SetModelValue", Natives::SetModelValue }, { "GetModelValue", Natives::GetModelValue }, { "ForceNotifyModelSubscriptions", Natives::ForceNotify }, { "UnsubscribeAndFreeModel", Natives::FreeModel },
-            { "Localize", Natives::Localize }, { "ToUpper", Natives::Upper }, { "GetIString", Natives::Localize }, { "GetCurrentMap", Natives::Map }, { "GetCurrentMapName", Natives::Map }, { "milliseconds", Natives::Time }, { "CurrentGameTime", Natives::Time },
+            { "Localize", Natives::Localize }, { "ToUpper", Natives::Upper }, { "GetIString", Natives::Key }, { "GetCurrentMap", Natives::Map }, { "GetCurrentMapName", Natives::Map }, { "milliseconds", Natives::Time }, { "CurrentGameTime", Natives::Time },
             { "IsVisibilityBitSet", Natives::VisibleBit }, { "GetUserSafeAreaForController", Natives::SafeArea }, { "GetPrimaryController", Natives::Zero }, { "GetMaxControllerCount", Natives::One }, { "GetUsedControllerCount", Natives::One },
             { "GetClientNum", Natives::Zero }, { "GetPredictedClientNum", Natives::Zero }, { "GetLocalClientNum", Natives::Zero }, { "IsInGame", Natives::Yes }, { "IsZombiesGame", Natives::Yes },
             { "IsMultiplayerGame", Natives::No }, { "IsCampaignGame", Natives::No }, { "IsDemoPlaying", Natives::No }, { "IsSplitscreen", Natives::No }, { "LastInput_Gamepad", Natives::No }, { "IsCampaignModeZombies", Natives::No },
@@ -560,6 +619,13 @@ namespace codlui
 #include "prelude.inl"
             ;
         lua_pushcfunction(L, [](lua_State* s) { Natives::U(s).Error(Natives::S(s, 1)); return 0; }); lua_setglobal(L, "__error");
+        lua_pushcfunction(L, [](lua_State* s)
+        {
+            Ui& u = Natives::U(s); std::string text; if (!u.m_game.data || !u.m_game.data(Natives::S(s, 1), text)) return 0;
+            if (!luaL_loadstring(s, text.c_str()) && !lua_pcall(s, 0, 1, 0)) return 1;
+            u.Error(std::string("data: ") + Natives::S(s, -1)); return 0;
+        });
+        lua_setglobal(L, "__data");
         for (const char* n : { "ui_mapname", "mapname" }) { Value v; v.type = Value::String; v.text = map; m_dvars[n] = v; }
         const std::string own = m_game.prelude();
         for (const char* text : { kPrelude, own.c_str() }) if (luaL_loadstring(L, text) || lua_pcall(L, 0, 0, 0)) { Error(std::string("prelude: ") + lua_tostring(L, -1)); lua_pop(L, 1); }
@@ -567,7 +633,7 @@ namespace codlui
 
     // ---- Life ----
 
-    Ui::Ui(const Game& game) : m_game(game) { m_models.resize(3); m_models[1].used = m_models[2].used = true; m_models[1].name = "global"; m_models[2].name = "controller"; }
+    Ui::Ui(const Game& game) : m_game(game) { m_width = game.height * 16 / 9; m_models.resize(3); m_models[1].used = m_models[2].used = true; m_models[1].name = "global"; m_models[2].name = "controller"; }
     Ui::~Ui() { m_closing = true; if (L) lua_close(L); for (const auto& e : m_elements) delete e.second; }
 
     bool Ui::Open(std::string& error)
@@ -600,7 +666,7 @@ namespace codlui
     {
         std::string out;
         if (m_game.beforeShow) Run(m_game.beforeShow, out);
-        return Run("local m = LUI.createMenu['" + menu + "'](0); LUI.roots.UIRoot0:addElement(m); __shown = __shown or {}; __shown['" + menu + "'] = m; m:processEvent({ name = 'menu_opened', controller = 0 }); return 'ok'", out) && out == "ok";
+        return Run("local m = LUI.createMenu['" + menu + "'](0); LUI.roots.UIRoot0:addElement(m); __shown = __shown or {}; __shown['" + menu + "'] = m; m:processEvent({ name = 'menu_opened', controller = 0 }); " + m_game.afterShow + " return 'ok'", out) && out == "ok";
     }
 
     void Ui::Event(const std::string& name, const std::map<std::string, Value>& fields)
@@ -647,6 +713,11 @@ namespace codlui
             const int ms = left(Number(e->time == 1 ? "host.bombB" : "host.bombA")), s = ms / 1000; if (ms <= 0) break;
             if (e->clock == Element::BombMinutes) snprintf(text, sizeof text, "%d:%02d", s / 60, s % 60); else snprintf(text, sizeof text, "%02d", s); break;
         }
+        case Element::GameMinutes: case Element::GameSeconds:
+        {
+            const double end = Number("gameScore.gameTimeEnd"); const int s = (end < 0 ? int(-end) : left(end)) / 1000; if (s < 0 || !end) break;
+            if (e->clock == Element::GameMinutes) snprintf(text, sizeof text, "%d", s / 60); else snprintf(text, sizeof text, "%02d", s % 60); break;
+        }
         default:
         {
             // a negative end is a clock that stands
@@ -663,7 +734,12 @@ namespace codlui
     {
         const int id = e->id; e->laid = true;
         if (e->clock) { Count(e); if (!m_elements.count(id)) return; }
-        if (e->moving)
+        if (!e->tracks.empty())
+        {
+            for (Track& t : e->tracks) { t.fresh = false; t.left -= ms; if (t.left > 0) Mix(e->now, t.from, e->to, e->aimed & t.mask, Eased(t, 1 - t.left / t.length)); }
+            for (size_t i = 0; i < e->tracks.size();) if (e->tracks[i].fresh || e->tracks[i].left > 0) ++i; else { End(e, i, false); if (!m_elements.count(id)) return; i = 0; }
+        }
+        else if (e->moving)
         {
             const uint32_t before = m_changes; e->left -= ms;
             if (e->left <= 0) { Finish(e, false); if (m_changes != before && !m_elements.count(id)) return; }
@@ -685,6 +761,19 @@ namespace codlui
         if (e->tight && measure && l.at[0][0] == l.at[0][1] && (l.at[0][0] == 0 || l.at[0][0] == 1)) w = e->text.empty() ? 0 : Natives::TextWide(*this, e, e->text, h);
     }
 
+    // An item's size in a list that fits itself to its items: a text that never wraps is as wide as its words, a list inside as long as what shows in it
+    float Ui::InRow(const Element* e, int axis, float size) const
+    {
+        if (e->kind == Element::Text) return !axis && measure && (e->align & kAcross) == kNoWrap ? e->text.empty() ? 0 : Natives::TextWide(*this, e, e->text, e->now.fontHeight > 0 ? e->now.fontHeight : e->now.px[1][1] - e->now.px[1][0]) : size;
+        if (!e->tidy || e->kind != (axis ? Element::Column : Element::Row)) return size;
+        float total = 0; for (size_t n = e->backed; n < e->children.size(); ++n)
+        {
+            const Element* c = e->children[n]; if (!c->visible || c->now.alpha <= kSeen) continue;
+            float s[2]; Size(c, s[0], s[1], 0, 0); if (const float one = InRow(c, axis, s[axis]); !axis || one > 0) total += one + (total > 0 ? e->now.spacing : 0);
+        }
+        return total;
+    }
+
     // A group that holds another one shows without its own effect. Facts: docs/runtime.md "Groups"
     static bool HoldsGroup(const Element* e)
     {
@@ -695,25 +784,25 @@ namespace codlui
 
     void Ui::DrawElement(const Element* e, const Place& in, const float* placed, Pass& pass)
     {
-        const Look& l = e->now; Place at; at.tint[3] = l.alpha * in.tint[3]; if (at.tint[3] <= kSeen || l.scale == 0) return;
-        Size(e, at.w, at.h, in.w, in.h); const float w = at.w, h = at.h, x = placed ? placed[0] : e->tight && l.at[0][0] == 1 ? in.w + l.px[0][1] - w : l.at[0][0] * in.w + l.px[0][0], y = placed ? placed[1] : l.at[1][0] * in.h + l.px[1][0];
+        const Look& l = e->now; Place at; at.tint[3] = l.alpha * in.tint[3]; if (!e->visible || at.tint[3] <= kSeen || l.scale == 0 || l.tall == 0) return;
+        Size(e, at.w, at.h, in.w, in.h); if (placed && e->kind == Element::Text) at.w = placed[2]; const float w = at.w, h = at.h, x = placed ? placed[0] : e->tight && l.at[0][0] == 1 ? in.w + l.px[0][1] - w : l.at[0][0] * in.w + l.px[0][0], y = placed ? placed[1] : l.at[1][0] * in.h + l.px[1][0];
         at.x = in.x + x; at.y = in.y + y; at.into = in.into; at.mask = in.mask; for (int k = 0; k < 3; ++k) at.tint[k] = in.tint[k] * l.rgb[k];
         // about the middle and in this order: toward the camera, scale, turns about y, x and z. m: 3 rows of 4
         const auto rad = [](float deg) { return deg * kPi / 180; };
-        const float sy = std::sin(rad(l.rot[1])), cy = std::cos(rad(l.rot[1])), sx = std::sin(rad(l.rot[0])), cx = std::cos(rad(l.rot[0])), sz = std::sin(-rad(l.rot[2])), cz = std::cos(-rad(l.rot[2])), k = l.scale;
-        const float r[3][3] = { { k * (cy * cz + sy * sx * sz), k * (sy * sx * cz - cy * sz), k * sy * cx }, { k * cx * sz, k * cx * cz, -k * sx }, { cy * sx * sz - sy * cz, sy * sz + cy * sx * cz, cy * cx } };
-        const float mx = w / 2, my = h / 2, t[3] = { x + mx - r[0][0] * mx - r[0][1] * my, y + my - r[1][0] * mx - r[1][1] * my, l.zoom * kZoom - r[2][0] * mx - r[2][1] * my };
+        const float sy = std::sin(rad(l.rot[1])), cy = std::cos(rad(l.rot[1])), sx = std::sin(rad(l.rot[0])), cx = std::cos(rad(l.rot[0])), sz = std::sin(-rad(l.rot[2])), cz = std::cos(-rad(l.rot[2])), k = l.scale, v = l.tall;
+        const float r[3][3] = { { k * (cy * cz + sy * sx * sz), v * (sy * sx * cz - cy * sz), k * sy * cx }, { k * cx * sz, v * cx * cz, -v * sx }, { cy * sx * sz - sy * cz, sy * sz + cy * sx * cz, cy * cx } };
+        const float mx = w / 2, my = h / 2, t[3] = { x + mx - r[0][0] * mx - r[0][1] * my, y + my - r[1][0] * mx - r[1][1] * my, l.zoom * m_game.zoom * kZoom * m_game.height - r[2][0] * mx - r[2][1] * my };
         for (int i = 0; i < 3; ++i) for (int n = 0; n < 4; ++n) { const auto col = [&](int row) { return n < 3 ? r[row][n] : t[row]; }; at.m[i * 4 + n] = in.m[i * 4] * col(0) + in.m[i * 4 + 1] * col(1) + in.m[i * 4 + 2] * col(2) + (n == 3 ? in.m[i * 4 + 3] : 0); }
         // what the camera in front of the screen's middle sees
-        Item i; const float mid[2] = { m_width / 2, kHeight / 2 }; const int from[3] = { 0, 1, 3 }; i.clip[2] = m_width; i.clip[3] = kHeight;
-        for (int n = 0; n < 3; ++n) { const float depth = (n == 2 ? 1.0f : 0.0f) - at.m[8 + from[n]] / kCamera; i.m[6 + n] = depth; for (int a = 0; a < 2; ++a) i.m[a * 3 + n] = at.m[a * 4 + from[n]] - (n == 2 ? mid[a] : 0) + mid[a] * depth; }
+        Item i; const float mid[2] = { m_width / 2, m_game.height / 2 }; const int from[3] = { 0, 1, 3 }; i.clip[2] = m_width; i.clip[3] = m_game.height;
+        for (int n = 0; n < 3; ++n) { const float depth = (n == 2 ? 1.0f : 0.0f) - at.m[8 + from[n]] / (kCamera * m_game.height); i.m[6 + n] = depth; for (int a = 0; a < 2; ++a) i.m[a * 3 + n] = at.m[a * 4 + from[n]] - (n == 2 ? mid[a] : 0) + mid[a] * depth; }
         if (i.m[8] <= 0.05f) return;
         // a render to texture group: all below is drawn apart, into the box it takes on screen
         float box[4] = { 1e9f, 1e9f, -1e9f, -1e9f }; const bool apart = !e->target.empty() && !HoldsGroup(e); const std::shared_ptr<const Clip> outside = at.mask;
         if (apart)
         {
             for (int c = 0; c < 4; ++c) { float px, py; i.At(c & 1 ? w : 0, c & 2 ? h : 0, px, py); box[0] = (std::min)(box[0], px); box[1] = (std::min)(box[1], py); box[2] = (std::max)(box[2], px); box[3] = (std::max)(box[3], py); }
-            if (!(box[2] - box[0] > 0 && box[3] - box[1] > 0) || box[2] <= 0 || box[3] <= 0 || box[0] >= m_width || box[1] >= kHeight) return;
+            if (!(box[2] - box[0] > 0 && box[3] - box[1] > 0) || box[2] <= 0 || box[3] <= 0 || box[0] >= m_width || box[1] >= m_game.height) return;
             at.into = ++pass.groups; at.mask = nullptr;
         }
         const auto vectors = [&] { for (int v = 0; v < 6; ++v) if (e->has >> (l.shader[v] - reinterpret_cast<const float*>(&l)) & 1) std::copy(l.shader[v], l.shader[v] + 4, m_shader[v]); if (e->nine[0] > 0 && w > 0 && h > 0) { m_shader[0][0] = e->nine[0] / w; m_shader[0][1] = e->nine[1] / h; } }; vectors();
@@ -732,25 +821,26 @@ namespace codlui
             else
             {
                 // no alignment: the side it is anchored to, and no line breaks
-                const float a = l.at[0][0]; i.text = e->text.find("$(") == std::string::npos ? e->text : Filled(e->text); Keys(i.text); i.font = e->font; i.letters = l.letters; i.lines = l.lines;
-                i.wrap = e->align != 0 && !e->tight; i.align = e->align ? e->align : e->tight && a == l.at[0][1] && a != 0.5f ? 1 : a != l.at[0][1] || a == 0.5f ? 2 : a == 0 ? 1 : 4;
+                const float a = l.at[0][0]; i.text = e->text.find("$(") == std::string::npos ? e->text : Filled(e->text); Keys(i.text, m_game); i.font = e->font; i.letters = l.letters; i.lines = l.lines;
+                i.size = e->now.fontHeight; i.shrink = (e->align & (kShrink | kShrinkWrap)) != 0; i.wrap = e->align != 0 && !e->tight && !(e->align & (kShrink | kNoWrap)); i.align = e->align ? e->align : e->tight && a == l.at[0][1] && a != 0.5f ? 1 : a != l.at[0][1] || a == 0.5f ? 2 : a == 0 ? 1 : 4;
             }
             if (e->kind == Element::Image || !i.text.empty()) pass.out.push_back(std::move(i));
         }
         else if (e->kind == Element::Plain) for (const Element* child : e->children) DrawElement(child, at, nullptr, pass);
         else
         {
-            const int axis = e->kind == Element::Row ? 0 : 1; const bool middle = e->align & (axis ? 16 : 2), far = !middle && e->align & (axis ? 32 : 4); float total = 0; std::vector<float> sizes;
-            for (const Element* child : e->children) { float cw, ch; Size(child, cw, ch, w, h); sizes.push_back(axis ? ch : cw); if (!axis || ch > 0) total += sizes.back() + l.spacing; }
-            const float room = axis ? h : w; float run = middle ? (room - total + (axis ? 0 : l.spacing)) / 2 : far ? room : 0;
+            const int axis = e->kind == Element::Row ? 0 : 1; const bool middle = e->align & (axis ? 16 : 2), far = !middle && e->align & (axis ? 32 : 4); float total = 0; std::vector<float> sizes, wide;
+            const auto counts = [&](size_t n) { const Element* c = e->children[n]; return (!axis || sizes[n] > 0) && !(e->tidy && (!c->visible || c->now.alpha <= kSeen)) && !(e->backed && !n); };
+            for (const Element* child : e->children) { float cw, ch; Size(child, cw, ch, w, h); wide.push_back(cw); sizes.push_back(axis ? ch : cw); if (e->tidy) { sizes.back() = InRow(child, axis, sizes.back()); if (!axis) wide.back() = sizes.back(); } if (counts(sizes.size() - 1) && (!e->tidy || total + sizes.back() != 0)) total += sizes.back() + l.spacing; }
+            const float room = axis ? h : w; float run = middle ? (room - total + (axis ? 0 : l.spacing)) / 2 : far ? room : 0; bool begun = false;   // in a tidy list an item without width counts only behind another one
             for (size_t n = 0; n < e->children.size(); ++n)
             {
-                const Element* child = e->children[n]; const Look& cl = child->now; float p[2] = { cl.at[0][0] * w + cl.px[0][0], cl.at[1][0] * h + cl.px[1][0] }; p[axis] = far ? run - sizes[n] : run;   // from the far end the first is the last
-                DrawElement(child, at, p, pass); if (!axis || sizes[n] > 0) run += (sizes[n] + l.spacing) * (far ? -1 : 1);
+                const Element* child = e->children[n]; const Look& cl = child->now; float p[3] = { cl.at[0][0] * w + cl.px[0][0], cl.at[1][0] * h + cl.px[1][0], wide[n] }; if (n || !e->backed) p[axis] = far ? run - sizes[n] : run;   // from the far end the first is the last
+                DrawElement(child, at, p, pass); if (counts(n) && (!e->tidy || begun || sizes[n] != 0)) { run += (sizes[n] + l.spacing) * (far ? -1 : 1); begun = true; }
             }
         }
         if (!apart) return;
-        Item g; vectors(); g.m[0] = g.m[4] = g.m[8] = 1; g.m[2] = box[0]; g.m[5] = box[1]; g.w = box[2] - box[0]; g.h = box[3] - box[1]; g.clip[2] = m_width; g.clip[3] = kHeight; g.into = in.into; g.of = at.into; g.mask = outside; g.effect = e->target;
+        Item g; vectors(); g.m[0] = g.m[4] = g.m[8] = 1; g.m[2] = box[0]; g.m[5] = box[1]; g.w = box[2] - box[0]; g.h = box[3] - box[1]; g.clip[2] = m_width; g.clip[3] = m_game.height; g.into = in.into; g.of = at.into; g.mask = outside; g.effect = e->target;
         std::copy(in.tint, in.tint + 4, g.rgba); std::copy(&m_shader[0][0], &m_shader[0][0] + 24, &g.shader[0][0]); pass.out.push_back(std::move(g));   // the parent's color, the group has its own already
     }
 
@@ -760,8 +850,8 @@ namespace codlui
         std::function<void(const Element*, int, bool)> walk = [&](const Element* e, int depth, bool seen)
         {
             Push(const_cast<Element*>(e)); std::string id, state; lua_getfield(L, -1, "id"); if (lua_isstring(L, -1)) id = lua_tostring(L, -1); lua_pop(L, 1); lua_getfield(L, -1, "currentState"); if (lua_isstring(L, -1)) state = lua_tostring(L, -1); lua_pop(L, 2);
-            const bool on = seen && e->now.alpha > kSeen; char line[320]; snprintf(line, sizeof line, "%*s%s%s [%s] %s%s a %.2f x %.0f..%.0f y %.0f..%.0f %s%s %s\n", depth, "", on ? "" : "-", id.c_str(), state.c_str(), e->kind == Element::Image ? "image " : e->kind == Element::Text ? "text " : "",
-                (e->image + e->text).c_str(), e->now.alpha, e->now.px[0][0], e->now.px[0][1], e->now.px[1][0], e->now.px[1][1], e->material.c_str(), e->target.c_str(), e->moving ? e->motion.c_str() : "");
+            const bool on = seen && e->visible && e->now.alpha > kSeen; const std::string font = e->kind == Element::Text ? e->font + " " + std::to_string(int(e->now.fontHeight)) + " align " + std::to_string(e->align) : ""; char line[320]; snprintf(line, sizeof line, "%*s%s%s [%s] %s%s a %.2f x %.0f..%.0f y %.0f..%.0f %s%s %s %s\n", depth, "", on ? "" : "-", id.c_str(), state.c_str(), e->kind == Element::Image ? "image " : e->kind == Element::Text ? "text " : "",
+                (e->image + e->text).c_str(), e->now.alpha, e->now.px[0][0], e->now.px[0][1], e->now.px[1][0], e->now.px[1][1], e->material.c_str(), e->target.c_str(), e->moving ? e->motion.c_str() : "", font.c_str());
             out += line; for (const Element* c : e->children) walk(c, depth + 1, on);
         };
         walk(m_root, 0, true); return out;
@@ -770,6 +860,6 @@ namespace codlui
     void Ui::Draw(std::vector<Item>& out, float width)
     {
         m_width = width; if (!m_root) return;
-        Place all{ { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 }, width, kHeight, 0, 0, { 1, 1, 1, 1 }, 0, nullptr }; Pass pass{ out }; DrawElement(m_root, all, nullptr, pass);
+        Place all{ { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 }, width, m_game.height, 0, 0, { 1, 1, 1, 1 }, 0, nullptr }; Pass pass{ out }; DrawElement(m_root, all, nullptr, pass);
     }
 }

@@ -17,8 +17,12 @@ namespace codlui::t7
     namespace
     {
         constexpr unsigned char kHead[] = { 0x1B, 'L', 'u', 'a', 0x51, 0x0E, 1, 4, 8, 4, 4, 0 };
-        constexpr int kTypes = 13, kMaxDepth = 60, kMaxRegisters = 250, kJumpBias = 0xFFFF;
-        constexpr uint32_t kNone = 0xFFFFFFFF;
+        constexpr int kHash = 13, kMaxDepth = 60, kMaxRegisters = 250, kJumpBias = 0xFFFF;
+        constexpr uint32_t kNone = 0xFFFFFFFF, kNoBits = 60, kBitOpcodes = 8;
+
+        // What differs between the games. Black Ops II has 32 bit sizes and no bit operators, so its later opcodes are lower
+        struct Format { const char* wrong; int types; bool hashes, old; };
+        constexpr Format kT6{ "it is not compiled for Black Ops II", 13, false, true }, kT7{ "it is not compiled for Black Ops III", 13, false, false }, kT8{ "it is not compiled for Black Ops 4", 14, true, false };
 
         struct Broken { std::string why; };
         [[noreturn]] void Fail(const std::string& why) { throw Broken{ why }; }
@@ -26,15 +30,16 @@ namespace codlui::t7
         // Every read is checked against the end of the file
         struct In
         {
-            const std::string& b; size_t at = 0;
+            const std::string& b; size_t at = 0; bool old = false;
             const char* Take(size_t n) { if (n > b.size() - at) Fail("the file ends too early"); const char* p = b.data() + at; at += n; return p; }
             uint8_t Byte() { return static_cast<uint8_t>(*Take(1)); }
             uint32_t Int() { uint32_t v; memcpy(&v, Take(4), 4); return v; }
             uint64_t Long() { uint64_t v; memcpy(&v, Take(8), 8); return v; }
+            uint64_t Size() { return old ? Int() : Long(); }
             // a count of things that take at least `each` bytes
             uint32_t Count(size_t each) { const uint32_t n = Int(); if (n > (b.size() - at) / each) Fail("a count is larger than the file"); return n; }
             // with its final zero, empty when there is none
-            std::string Text() { const uint64_t n = Long(); if (!n) return {}; if (n > b.size() - at) Fail("a text is larger than the file"); return std::string(Take(size_t(n)), size_t(n)); }
+            std::string Text() { const uint64_t n = Size(); if (!n) return {}; if (n > b.size() - at) Fail("a text is larger than the file"); return std::string(Take(size_t(n)), size_t(n)); }
         };
 
         struct Out
@@ -73,7 +78,7 @@ namespace codlui::t7
 
         struct Writer
         {
-            In in; Out out; int depth = 0;
+            In in; Out out; int depth = 0; const Format& format = kT7; const Names* names = nullptr;
 
             struct Shape { uint32_t ups, params, registers, constants, children; const std::vector<uint8_t>* types; const std::vector<uint32_t>* childUps; };
 
@@ -172,11 +177,12 @@ namespace codlui::t7
             uint32_t Function(uint32_t& ups)
             {
                 if (++depth > kMaxDepth) Fail("functions are nested too deep");
-                Shape s{}; s.ups = ups = in.Int(); s.params = in.Int(); const uint8_t flags = in.Byte(); s.registers = in.Int(); const uint64_t count = in.Long();
+                Shape s{}; s.ups = ups = in.Int(); s.params = in.Int(); const uint8_t flags = in.Byte(); s.registers = in.Int(); const uint64_t count = in.Size();
                 if (s.ups > 255 || s.registers > kMaxRegisters || s.params > s.registers) Fail("a function's head is out of range");
                 if (depth == 1 && s.ups) Fail("the script expects upvalues");
                 in.Take((4 - in.at % 4) % 4); if (count > (in.b.size() - in.at) / 4) Fail("a count is larger than the file");
                 std::vector<uint32_t> words(static_cast<size_t>(count)); if (count) memcpy(words.data(), in.Take(words.size() * 4), words.size() * 4);
+                if (format.old) for (uint32_t& w : words) if (w >> 25 >= kNoBits) { if (w >> 25 >= 128 - kBitOpcodes) Fail("an instruction is out of range"); w += kBitOpcodes << 25; }
 
                 std::string constants; Out k{ constants }; std::vector<uint8_t> types(in.Count(1)); s.constants = uint32_t(types.size()); s.types = &types;
                 for (uint8_t& t : types)
@@ -186,6 +192,11 @@ namespace codlui::t7
                     else if (t == 1) { k.Byte(1); k.Byte(in.Byte() != 0); }
                     else if (t == 3) { float f; memcpy(&f, in.Take(4), 4); k.Byte(3); k.Number(Wide(f)); }
                     else if (t == 4) { std::string text = in.Text(); if (text.empty()) text.push_back(0); if (text.back()) Fail("a text has no end"); k.Byte(4); k.Text(text); }
+                    else if (t == kHash && format.hashes)
+                    {
+                        const uint64_t hash = in.Long(); char text[24]; sprintf_s(text, "x64_%016llX", static_cast<unsigned long long>(hash)); const bool known = names && names->count(hash);
+                        t = 4; k.Byte(4); k.Text((known ? names->at(hash) : std::string(text)) + '\0');
+                    }
                     else Fail("a constant of type " + std::to_string(t) + " is not supported");
                 }
                 // 1 = stripped, a hash stands in. Else lines and names, only the lines are kept
@@ -198,7 +209,7 @@ namespace codlui::t7
                     for (uint32_t i = 0; i < locals; ++i) { in.Text(); in.Take(8); } for (uint32_t i = 0; i < names; ++i) in.Text();
                 }
                 s.children = in.Count(32); std::vector<uint32_t> childUps(s.children); s.childUps = &childUps; std::string children;
-                for (uint32_t& u : childUps) { std::string one; Writer child{ { in.b, in.at }, { one }, depth }; child.Function(u); in.at = child.in.at; children += one; }
+                for (uint32_t& u : childUps) { std::string one; Writer child{ { in.b, in.at, in.old }, { one }, depth, format, names }; child.Function(u); in.at = child.in.at; children += one; }
 
                 std::vector<uint32_t> code, from; uint32_t room = s.registers < 2 ? 2 : s.registers; Code(words, s, code, from, room); if (room > kMaxRegisters) Fail("a function's head is out of range");
                 out.Size(0); out.Int(depth == 1 ? 0 : 1); out.Int(0); out.Byte(int(s.ups)); out.Byte(int(s.params)); out.Byte(flags & 2); out.Byte(int(room));
@@ -213,17 +224,21 @@ namespace codlui::t7
 
     bool IsCompiled(const std::string& bytes) { return bytes.size() >= 4 && !memcmp(bytes.data(), kHead, 4); }
 
-    bool FromCompiled(const std::string& bytes, std::string& chunk, std::string& why)
+    static bool Convert(const std::string& bytes, std::string& chunk, std::string& why, const Format& format, const Names* names = nullptr)
     {
+        unsigned char wanted[sizeof(kHead)]; memcpy(wanted, kHead, sizeof(kHead)); if (format.old) { wanted[5] = 0x0D; wanted[8] = 4; }
         try
         {
-            In in{ bytes }; if (memcmp(in.Take(sizeof(kHead)), kHead, sizeof(kHead))) Fail("it is not compiled for Black Ops III");
-            in.Take(2); if (in.Int() != kTypes) Fail("it is not compiled for Black Ops III"); for (int i = 0; i < kTypes; ++i) { in.Int(); in.Take(in.Count(1)); }
+            In in{ bytes, 0, format.old }; if (memcmp(in.Take(sizeof(kHead)), wanted, sizeof(kHead))) Fail(format.wrong);
+            in.Take(2); if (in.Int() != uint32_t(format.types)) Fail(format.wrong); for (int i = 0; i < format.types; ++i) { in.Int(); in.Take(in.Count(1)); }
             const char head[] = { 0x1B, 'L', 'u', 'a', 0x51, 0, 1, 4, 8, 4, 8, 0 }; chunk.assign(head, sizeof(head));
-            Writer w{ in, { chunk } }; uint32_t ups = 0; w.Function(ups); if (w.in.at != bytes.size()) Fail("something follows the script"); return true;
+            Writer w{ in, { chunk }, 0, format, names }; uint32_t ups = 0; w.Function(ups); if (w.in.at != bytes.size()) Fail("something follows the script"); return true;
         }
         catch (const Broken& b) { why = "compiled script: " + b.why; }
         catch (const std::exception& e) { why = std::string("compiled script: ") + e.what(); }
         chunk.clear(); return false;
     }
+    bool FromCompiled(const std::string& bytes, std::string& chunk, std::string& why) { return Convert(bytes, chunk, why, kT7); }
+    bool FromCompiledT6(const std::string& bytes, std::string& chunk, std::string& why) { return Convert(bytes, chunk, why, kT6); }
+    bool FromCompiledT8(const std::string& bytes, std::string& chunk, std::string& why, const Names* names) { return Convert(bytes, chunk, why, kT8, names); }
 }

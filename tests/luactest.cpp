@@ -19,6 +19,13 @@ extern "C"
 #include "../third_party/lua/lstate.h"
 }
 
+// Black Ops II says 0D in its header, Black Ops 4 lists 14 types, Black Ops III 0E and 13
+static bool FromCompiled(const std::string& b, std::string& chunk, std::string& why)
+{
+    if (b.size() > 14 && b[5] == 0x0D) return codlui::t7::FromCompiledT6(b, chunk, why);
+    return b.size() > 14 && b[14] == 14 ? codlui::t7::FromCompiledT8(b, chunk, why) : codlui::t7::FromCompiled(b, chunk, why);
+}
+
 using Clock = std::chrono::steady_clock;
 static Clock::time_point g_until;
 static std::string Read(const char* p) { std::ifstream f(p, std::ios::binary); std::stringstream s; s << f.rdbuf(); return s.str(); }
@@ -93,7 +100,7 @@ int main(int argc, char** argv)
     {
         int functions = 0, ran = 0; for (int i = 2; i < argc; ++i)
         {
-            lua_State* L = World(); g_until = Clock::now() + std::chrono::seconds(2); bool ok = codlui::t7::FromCompiled(Read(argv[i]), chunk, why);
+            lua_State* L = World(); g_until = Clock::now() + std::chrono::seconds(2); bool ok = FromCompiled(Read(argv[i]), chunk, why);
             if (ok && !Load(L, chunk, "=x")) { ok = false; why = lua_tostring(L, -1); }
             if (!ok) { ++bad; printf("FAILED %s: %s\n", argv[i], why.c_str()); lua_close(L); continue; }
             functions += Functions(clvalue(L->top - 1)->l.p); if (!lua_pcall(L, 0, 0, 0)) ++ran; else printf("ran into %s: %s\n", lua_tostring(L, -1), argv[i]); lua_close(L);
@@ -102,7 +109,7 @@ int main(int argc, char** argv)
     }
     if (mode == "pair" && argc == 4)
     {
-        lua_State* L = luaL_newstate(); const std::string source = Read(argv[3]); if (!codlui::t7::FromCompiled(Read(argv[2]), chunk, why) || !Load(L, chunk, "=x")) { printf("compiled: %s\n", why.empty() ? lua_tostring(L, -1) : why.c_str()); return 1; }
+        lua_State* L = luaL_newstate(); const std::string source = Read(argv[3]); if (!FromCompiled(Read(argv[2]), chunk, why) || !Load(L, chunk, "=x")) { printf("compiled: %s\n", why.empty() ? lua_tostring(L, -1) : why.c_str()); return 1; }
         if (luaL_loadbuffer(L, source.data(), source.size(), "=x")) { printf("source: %s\n", lua_tostring(L, -1)); return 1; }
         Score s; Compare(clvalue(L->top - 2)->l.p, clvalue(L->top - 1)->l.p, "main", s); printf("%d of %d functions are the same, %d instructions, %s\n", s.same, s.functions, s.instructions, argv[2]); return s.same != s.functions;
     }
@@ -119,7 +126,7 @@ int main(int argc, char** argv)
                 switch (r() % 5) { case 0: b[at] = char(r()); break; case 1: b[at] ^= char(1 << (r() % 8)); break; case 2: { const size_t w = at & ~size_t(3); if (w + 4 <= b.size()) { uint32_t v; memcpy(&v, &b[w], 4); v = (v & 0x1FFFFFF) | (uint32_t(r() % 100) << 25); memcpy(&b[w], &v, 4); } break; }
                 case 3: { const size_t x = at & ~size_t(3), y = (0xF8 + r() % (b.size() - 0xF8)) & ~size_t(3); if (x + 4 <= b.size() && y + 4 <= b.size()) memcpy(&b[x], &b[y], 4); break; } case 4: if (r() % 8 == 0) b.resize(at); else b[at] = char(r() % 8); break; }
             }
-            ++tried; if (!codlui::t7::FromCompiled(b, chunk, why)) continue;
+            ++tried; if (!FromCompiled(b, chunk, why)) continue;
             lua_State* L = World(); if (Load(L, chunk, "=x")) { ++loaded; g_until = Clock::now() + std::chrono::milliseconds(40); lua_gc(L, LUA_GCSETPAUSE, 100); lua_gc(L, LUA_GCSETSTEPMUL, 1000); if (!lua_pcall(L, 0, 0, 0)) ++ran; } lua_gc(L, LUA_GCCOLLECT, 0); lua_close(L);
         }
         printf("%ld damaged files, %ld loaded, %ld ran to the end, no crash\n", tried, loaded, ran); return 0;

@@ -5,7 +5,8 @@ Runs and draws the Lua HUDs (LUI) of Call of Duty games outside the game: the re
 | Label | Game | State |
 | ----- | ---- | ----- |
 | `t7` | Black Ops III | works: all 13 stock HUDs, scoreboard, hint strings, compiled scripts |
-| `t8`, `t9`, `s2` | Black Ops 4, Black Ops Cold War, WWII | planned |
+| `t8` | Black Ops 4 | zombies HUD runs and draws, checked against screenshots |
+| `t9` | Black Ops Cold War | zombies and multiplayer HUD run from decompiled scripts and draw, each checked against a screenshot |
 
 **No game files are in here.** You need your own copy of the game and its extracted scripts, pictures and fonts.
 
@@ -47,7 +48,9 @@ A program that ships CodLui ships `LICENSE` and the notices of `THIRD_PARTY.md` 
 
 - `docs/runtime.md`: the parts, the order of calls, what the host has to feed, adding a game
 - `docs/t7.md`: how Black Ops III's LUI works
-- `docs/t7-scripts.md`: the compiled script format and the repairs of decompiled ones
+- `docs/t7-scripts.md`: the compiled script format, also of Black Ops II and 4, and the repairs of decompiled ones
+- `docs/t8.md`, `docs/t9.md`: what is different in Black Ops 4 and Cold War
+- `docs/t9-scripts.md`: the compiled script format of Black Ops Cold War
 
 ## License
 
