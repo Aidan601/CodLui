@@ -1,0 +1,77 @@
+# The runtime
+
+## Parts
+
+| Folder | Job |
+| ------ | --- |
+| `include/codlui.h` | the C interface of the DLL and the static library |
+| `include/codlui.hpp` | the C++ classes, for programs that link the static library |
+| `src/core/ui.cpp` | Lua state, elements, layout, animation, models, events, the list of things to draw |
+| `src/core/prelude.inl` | Lua every game gets: `require`, `Dvar`, stand-ins for engine functions nobody wrote |
+| `src/core/paint.cpp` | Direct3D 11 drawing: pictures, text, material effects, groups |
+| `src/core/game.h` | what the core asks of a game |
+| `src/games/t7/` | Black Ops III: engine models and functions, load order, script repairs, compiled scripts, enums, pictures, fonts, materials |
+
+## Adding a game
+
+1. A folder `src/games/<name>` that fills a `Game` (see `game.h`), and its function in `game.h` and `games.cpp`.
+2. `docs/<name>.md` with the facts, measured or read, and which of the two.
+3. The layout, animation and text rules in the core were measured in Black Ops III only. Where another game differs, the rule moves from the core into `Game`.
+
+`isZombies`, `cell`, `tint` and `grain` are in `Game` because Black Ops III needed them. They are the first to change when a second game does not fit.
+
+## Order
+
+1. `codlui_create`, folders, settings, callbacks.
+2. `codlui_start` loads the game's LUI library.
+3. `codlui_require` the HUD's script. Create the models the game would have by now, with their first values.
+4. `codlui_show`. A menu built before a model exists never hears of it, `Engine.GetModel` gives nil.
+5. `codlui_tick` and `codlui_draw` each frame, `codlui_set_*` when something changes.
+
+## What the host works out
+
+Some engine functions answer from the weapon or the match, which a HUD library does not know. The host writes these models:
+
+| Function | Model |
+| -------- | ----- |
+| `IsAmmoClipLow`, `IsDWAmmoClipLow` | `host.clipLow`, `host.clipLowLeft` (bool) |
+| `IsUnlimitedAmmoWeapon` | `host.unlimited` (bool) |
+| `IsWeaponType` | `host.weaponType` (text) |
+| bomb timers | `host.bombA`, `host.bombB` (server time in ms) |
+
+- `startround` is a setting. Without it the round counter treats round 1 as a later one.
+- The stock ammo widget shows no numbers until `currentWeapon.equippedWeaponReference` and `currentWeapon.weapon` are set.
+
+## Pictures and text
+
+- A picture name is an image of the game's `gdt.db`, a png of the image folders (also with `i_` in front), or a material whose colour map is one.
+- Pictures are read on a thread of their own, a new one shows a moment later. `codlui_wait_for_pictures` reads them while drawing.
+- Letters go through the bundled FreeType 2.5.0.1, the game's version. Other versions give other widths.
+- Letter widths are made for a 1080 line screen and scaled, so any size breaks lines like the game does.
+- The colour fringe needs two pictures of the game in an image folder: `t7_hud_color_grad` and `img_t7_hud_noise_urand`. Without them there is no tint and no grain.
+
+## Groups
+
+- `setRFTMaterial` draws the children into a texture of their own (`Item::into`), then that picture with the material (`Item::of`). Inner groups have higher numbers.
+- Sizes are rounded up to 128 pixels and the textures are kept while something of that size is drawn.
+- `HoldsGroup`: a group that holds another visible group shows without its own effect. Measured, the cause in the engine was not found.
+- The material that blurs the scene copies the picture as it is before the HUD.
+
+## Safety
+
+A map's scripts are not trusted: no files, no processes, no `debug`, no loading of compiled chunks, and a call is stopped after 4 seconds.
+
+## Tests
+
+| Program | Use |
+| ------- | --- |
+| `apitest` | the C interface, needs no game files |
+| `example` | a HUD through the DLL, one frame as a bmp |
+| `hudtest` | a HUD through the static library with every item, font and error listed |
+| `luactest` | `load <files>`, `pair <luac> <lua>`, `fuzz <seconds> <seed> <files>` for compiled scripts |
+
+`-DCODLUI_ASAN=ON` builds everything with AddressSanitizer, for `luactest fuzz`.
+
+## Not there
+
+Waypoints, compass, bleed out bar, gadget slots, the scoreboard's rank icon.

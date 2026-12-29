@@ -1,0 +1,27 @@
+# T7: the script files
+
+## Damage in the decompiled scripts
+
+The extracted scripts are decompiled and some lost code. `Mend` in `src/games/t7/t7.cpp` repairs them while loading, only in the `CODLUI_STOCK_SCRIPTS` folders, never in a map's own Lua. Line numbers stay.
+
+- `f12_local3` belongs to the file's 12th function. A name used without its `local`, or after the block that declares it, is declared at that function's head.
+- An empty `if` inside a loop was a `break`.
+- `Dvar[x].get( lost[x] )` is `Dvar[x]:get()`.
+- `x = a and b or c` lost the `else` around what follows it.
+- `LUI.UIList.gainFocus` is empty in every dump, `__gainListFocus` in the prelude stands in for it.
+- The perk lists lost an `else`: an owned perk was added and removed in the same pass.
+
+## Compiled scripts
+
+`src/games/t7/compiled.cpp` turns a map's `.luac` into a Lua 5.1 chunk, instruction by instruction, and the bundled Lua runs it.
+
+- A `.lua` beside the `.luac` wins.
+- Header: `1B 4C 75 61 51 0E 01 04 08 04 04 00`, 2 bytes, int 13, then 13 of (int id, int length, name).
+- Function: int upvalues, int parameters, byte flags (2 = vararg), int registers, u64 instruction count, align 4, instructions, int constant count, constants, int debug, int child count, children.
+- Constants: 0 nil, 1 bool, 3 float32, 4 string (u64 length with the 0). 2 and 11 are 64 bit and refused.
+- Debug: 1 = stripped, then a 4 byte hash. Anything else is full debug info, no sample to test with.
+- Instruction: opcode bits 25-31, A 0-7, C 8-16 (0x100 = constant), B 17-24, Bx 8-24, a jump is Bx - 0xFFFF, SETLIST writes 50 a time.
+- `DATA` (84) after `CLOSURE` stands for the upvalues, one each: A 1 = local register, 2 = the parent's upvalue, index in Bx.
+- Refused: INTRINSIC (31-36), struct and typed slot instructions (83 and up).
+- Numbers are 32 bit, so a compiled 698.39 reads 698.39398.
+- Safety: every count and index is checked, the chunk goes through Lua's own checker, same sandbox and time limit as source. Scripts cannot load compiled chunks themselves.
