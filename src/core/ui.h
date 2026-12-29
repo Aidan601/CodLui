@@ -1,5 +1,6 @@
 // The game's Lua interface without the game: elements, animations, UI models and events under the real LUI scripts.
 #pragma once
+#include "debug.h"
 #include "game.h"
 #include <chrono>
 #include <cstdint>
@@ -75,6 +76,7 @@ namespace codlui
         std::function<float(const std::string& font, const std::string& text, float height, float letters)> measure;
         std::function<bool(const std::string& picture, float& w, float& h)> size;   // a picture's pixels, false while they are not known
         std::function<void(const std::string&)> print;
+        Debugger* debugger = nullptr;                       // set before Open, has to live as long
 
         explicit Ui(const Game& game); ~Ui();
         bool Open(std::string& error);                      // the LUI library and the shared scripts
@@ -95,7 +97,7 @@ namespace codlui
         double now = 0, server = 0;                         // ms: since the start, the match's own time
 
     private:
-        friend struct Natives;
+        friend struct Natives; friend class Debugger;
         struct Node { std::string name; uint32_t parent = 0; std::vector<uint32_t> children; Value value; std::vector<uint32_t> subs; bool used = false; };
         struct Sub { uint32_t model = 0; int fn = 0; };
 

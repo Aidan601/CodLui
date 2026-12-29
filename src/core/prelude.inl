@@ -1,6 +1,6 @@
 R"LUA(
-local traceback = debug.traceback
-function __trace(m) return traceback(tostring(m), 2) end
+local traceback, caught = debug.traceback, __caught
+function __trace(m) caught(tostring(m)) return traceback(tostring(m), 2) end
 local loaded = {}
 function require(name)
     local key = string.lower(name)

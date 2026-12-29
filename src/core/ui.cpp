@@ -142,13 +142,13 @@ namespace codlui
 
     // ---- Calls ----
 
-    void Ui::Error(const std::string& text) { if (m_errors.size() < size_t(kMaxErrors)) { m_errors.push_back(text); if (print) print(text); } }
+    void Ui::Error(const std::string& text) { if (m_errors.size() < size_t(kMaxErrors)) { m_errors.push_back(text); if (print) print(text); } if (debugger) debugger->Printed(text, true); }
 
     bool Ui::Call(int args, int results, const char* what)
     {
         const int base = lua_gettop(L) - args; lua_getglobal(L, "__trace"); lua_insert(L, base);
         if (!m_depth++) m_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(patience);
-        const int e = lua_pcall(L, args, results, base); --m_depth; lua_remove(L, base);
+        const int e = lua_pcall(L, args, results, base); --m_depth; lua_remove(L, base); if (debugger) debugger->Returned(L, !m_depth);
         if (e) { const char* t = lua_tostring(L, -1); Error(std::string(what) + ": " + (t ? t : "?")); lua_pop(L, 1); return false; }
         return true;
     }
@@ -545,7 +545,8 @@ namespace codlui
         }
         static int SafeArea(lua_State* L) { const float w = U(L).m_width; lua_pushnumber(L, -w / 2); lua_pushnumber(L, -U(L).m_game.height / 2); lua_pushnumber(L, w / 2); lua_pushnumber(L, U(L).m_game.height / 2); return 4; }
         static int Same(lua_State* L) { lua_settop(L, 1); if (!lua_isstring(L, 1)) lua_pushstring(L, ""); return 1; }
-        static int Print(lua_State* L) { Ui& u = U(L); if (u.print) u.print(S(L, 1)); return 0; }
+        static int Print(lua_State* L) { Ui& u = U(L); if (u.print) u.print(S(L, 1)); if (u.debugger) u.debugger->Printed(S(L, 1), false); return 0; }
+        static int Caught(lua_State* L) { Ui& u = U(L); if (u.debugger) u.debugger->Caught(L, S(L, 1)); return 0; }
         static int Miss(lua_State* L) { ++U(L).m_missing[S(L, 1)]; return 0; }
         static int Load(lua_State* L)
         {
@@ -556,21 +557,27 @@ namespace codlui
             for (size_t i = 0; i < (u.roots.size() + u.stock.size()) * 2; ++i)
             {
                 // the source comes before the compiled script of the same folder
-                const size_t r = i / 2; const std::string file = path + (i % 2 ? "c" : ""); if (!ReadFile((r < u.roots.size() ? u.roots[r] : u.stock[r - u.roots.size()]) + "\\" + file, text) || --nth) continue;
-                if (LoadScript(L, text, file, r >= u.roots.size())) return 1;
+                const size_t r = i / 2; const std::string file = path + (i % 2 ? "c" : ""), full = (r < u.roots.size() ? u.roots[r] : u.stock[r - u.roots.size()]) + "\\" + file; if (!ReadFile(full, text) || --nth) continue;
+                if (LoadScript(L, text, file, full, r >= u.roots.size())) return 1;
                 why = lua_tostring(L, -1); lua_pushboolean(L, 0); lua_pushstring(L, why.c_str()); return 2;
             }
             lua_pushnil(L); lua_pushstring(L, why.c_str()); return 2;
         }
         // The script's function on the stack, or the reason why not
-        static bool LoadScript(lua_State* L, std::string& text, const std::string& file, bool stock)
+        static bool LoadScript(lua_State* L, std::string& text, const std::string& file, const std::string& full, bool stock)
         {
-            const Game& game = U(L).m_game; if (!game.isCompiled(text)) { if (stock) game.mend(text); return !luaL_loadbuffer(L, text.data(), text.size(), ("@" + file).c_str()); }
+            Ui& u = U(L); const Game& game = u.m_game;
+            if (!game.isCompiled(text))
+            {
+                const auto lines = std::count(text.begin(), text.end(), '\n'); if (stock) game.mend(text); if (luaL_loadbuffer(L, text.data(), text.size(), ("@" + file).c_str())) return false;
+                if (u.debugger) u.debugger->Loaded(L, "@" + file, full, text, stock, std::count(text.begin(), text.end(), '\n') != lines, false); return true;
+            }
             std::string chunk, why; if (!game.fromCompiled(text, chunk, why)) { lua_pushstring(L, why.c_str()); return false; }
-            ++U(L).compiled; std::string* left = &chunk;
-            return !lua_loadcompiled(L, [](lua_State*, void* p, size_t* n) -> const char* { std::string*& s = *static_cast<std::string**>(p); if (!s) return nullptr; const std::string* now = s; s = nullptr; *n = now->size(); return now->data(); }, &left, ("@" + file).c_str());
+            ++u.compiled; std::string* left = &chunk;
+            const bool ok = !lua_loadcompiled(L, [](lua_State*, void* p, size_t* n) -> const char* { std::string*& s = *static_cast<std::string**>(p); if (!s) return nullptr; const std::string* now = s; s = nullptr; *n = now->size(); return now->data(); }, &left, ("@" + file).c_str());
+            if (ok && u.debugger) u.debugger->Loaded(L, "@" + file, full, text, stock, false, true); return ok;
         }
-        static void Watch(lua_State* L, lua_Debug*) { Ui& u = U(L); if (u.m_depth && std::chrono::steady_clock::now() > u.m_until) luaL_error(L, "stopped, it ran too long"); }
+        static void Watch(lua_State* L, lua_Debug* at) { Ui& u = U(L); if (at->event == LUA_HOOKLINE) { if (u.debugger) u.debugger->Line(L, at->currentline); return; } if (u.debugger) u.debugger->Poll(); if (u.m_depth && std::chrono::steady_clock::now() > u.m_until) luaL_error(L, "stopped, it ran too long"); }
         static int Dvar(lua_State* L)
         {
             Ui& u = U(L); const std::string name = Fold(S(L, 1)); if (lua_gettop(L) > 1) { u.m_dvars[name] = u.ToValue(2); return 0; }
@@ -612,7 +619,7 @@ namespace codlui
         lua_newtable(L); luaL_register(L, nullptr, element); lua_setglobal(L, "__element");
         lua_newtable(L); luaL_register(L, nullptr, engine); lua_setglobal(L, "Engine");
         static const luaL_Reg globals[] = { { "ConstructLUIElement", Natives::Construct }, { "RegisterImage", Natives::Same }, { "RegisterMaterial", Natives::Same }, { "RegisterFont", Natives::Same }, { "DebugPrint", Natives::Print },
-            { "print", Natives::Print }, { "__miss", Natives::Miss }, { "__load", Natives::Load }, { "__dvar", Natives::Dvar }, { nullptr, nullptr } };
+            { "print", Natives::Print }, { "__miss", Natives::Miss }, { "__caught", Natives::Caught }, { "__load", Natives::Load }, { "__dvar", Natives::Dvar }, { nullptr, nullptr } };
         lua_pushvalue(L, LUA_GLOBALSINDEX); luaL_register(L, nullptr, globals); lua_pop(L, 1);
 
         static const char kPrelude[] =
@@ -634,7 +641,7 @@ namespace codlui
     // ---- Life ----
 
     Ui::Ui(const Game& game) : m_game(game) { m_width = game.height * 16 / 9; m_models.resize(3); m_models[1].used = m_models[2].used = true; m_models[1].name = "global"; m_models[2].name = "controller"; }
-    Ui::~Ui() { m_closing = true; if (L) lua_close(L); for (const auto& e : m_elements) delete e.second; }
+    Ui::~Ui() { m_closing = true; if (debugger && L) debugger->Detach(); if (L) lua_close(L); for (const auto& e : m_elements) delete e.second; }
 
     bool Ui::Open(std::string& error)
     {
@@ -643,6 +650,7 @@ namespace codlui
         luaL_openlibs(L);
         lua_pushlightuserdata(L, const_cast<char*>(&kSelf)); lua_pushlightuserdata(L, this); lua_rawset(L, LUA_REGISTRYINDEX);
         lua_pushlightuserdata(L, const_cast<char*>(&kLive)); lua_newtable(L); lua_rawset(L, LUA_REGISTRYINDEX);
+        if (debugger) debugger->Attach(*this, L);
         Libraries();
         // a map's scripts are not trusted: no files, no processes, no engine internals
         lua_getfield(L, LUA_REGISTRYINDEX, "_LOADED"); for (const char* n : { "io", "os", "package", "debug", "dofile", "loadfile" }) { lua_pushnil(L); lua_setglobal(L, n); lua_pushnil(L); lua_setfield(L, -2, n); } lua_pop(L, 1);

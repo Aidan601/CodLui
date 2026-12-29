@@ -99,6 +99,19 @@ Some engine functions answer from the weapon or the match, which a HUD library d
 
 A map's scripts are not trusted: no files, no processes, no `debug`, no loading of compiled chunks, and a call is stopped after 4 seconds. The time it takes to read scripts does not count.
 
+## Debugger
+
+`src/core/debug.h`: `codlui::Debugger` for programs that link the static library. Set `Ui::debugger` before `Open`, it has to live longer than the `Ui`. An editor attaches over the Debug Adapter Protocol: breakpoints, steps, call stack, variables, stops on script errors.
+
+- `Listen( port )` waits on `127.0.0.1`. A host with its own connection sets `say` and `poll` instead, hands each request to `Ask` and calls `Gone` when the editor leaves. `first` moves all ids, for a second debugger in the same session.
+- `mine` says which files are the map's own: errors there stop by default. `idle` is called while the scripts are held, false lets them go until the next `Open`.
+- Without an editor there is no line hook, only the hook of the time limit. With one, a hook per line only while a breakpoint or a step needs it.
+- One hook serves the time limit and the debugger. The limit stands still while the scripts are held.
+- Conditions, hit counts (`5`, `>= 5`, `% 5`) and log points (`{expression}`) work. Expressions run as Lua without breakpoints, a second at most.
+- Scopes: locals, upvalues, models, globals. An element shows its fields and children.
+- A script that `game.mend` repaired has other lines than its file: the editor gets the repaired text from the session. Compiled scripts have no lines.
+- TRAP: a file's path is compared as it is on disk. That costs a file access, so it is worked out once when the file loads.
+
 ## Tests
 
 | Program | Use |
@@ -106,6 +119,7 @@ A map's scripts are not trusted: no files, no processes, no `debug`, no loading 
 | `apitest` | the C interface, needs no game files |
 | `example` | a HUD through the DLL, one frame as a bmp |
 | `hudtest` | a HUD through the static library with every item, font and error listed |
+| `debugtest` | the debugger, driven by `python tests/daptest.py` as an editor would |
 | `luactest` | `load <files>`, `pair <luac> <lua>`, `fuzz <seconds> <seed> <files>` for compiled scripts |
 
 `-DCODLUI_ASAN=ON` builds everything with AddressSanitizer, for `luactest fuzz`.
