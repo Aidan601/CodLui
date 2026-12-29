@@ -21,7 +21,7 @@ static void Picture(codlui::Painter& painter, ID3D11Device* device, const std::v
     using Microsoft::WRL::ComPtr; UINT w = 1920, h = 1080; if (getenv("HUD_SIZE")) sscanf(getenv("HUD_SIZE"), "%ux%u", &w, &h); ComPtr<ID3D11DeviceContext> c; device->GetImmediateContext(&c); ComPtr<ID3D11Texture2D> target, copy; ComPtr<ID3D11RenderTargetView> view;
     D3D11_TEXTURE2D_DESC d{}; d.Width = w; d.Height = h; d.MipLevels = d.ArraySize = 1; d.Format = DXGI_FORMAT_R8G8B8A8_UNORM; d.SampleDesc.Count = 1; d.BindFlags = D3D11_BIND_RENDER_TARGET; device->CreateTexture2D(&d, nullptr, &target);
     d.BindFlags = 0; d.Usage = D3D11_USAGE_STAGING; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; device->CreateTexture2D(&d, nullptr, &copy); device->CreateRenderTargetView(target.Get(), nullptr, &view);
-    const float grey[4] = { 0.16f, 0.17f, 0.19f, 1 }; c->ClearRenderTargetView(view.Get(), grey); c->OMSetRenderTargets(1, view.GetAddressOf(), nullptr); painter.Draw(c.Get(), items, 0, 0, float(w), float(h));
+    float grey[4] = { 0.16f, 0.17f, 0.19f, 1 }; if (const char* back = getenv("HUD_BACK")) sscanf(back, "%f %f %f", &grey[0], &grey[1], &grey[2]); c->ClearRenderTargetView(view.Get(), grey); c->OMSetRenderTargets(1, view.GetAddressOf(), nullptr); painter.Draw(c.Get(), items, 0, 0, float(w), float(h));
     c->CopyResource(copy.Get(), target.Get()); D3D11_MAPPED_SUBRESOURCE m; if (FAILED(c->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &m))) return;
     codlui::Bitmap b; b.w = int(w); b.h = int(h); b.rgba.resize(size_t(w) * h * 4); for (UINT y = 0; y < h; ++y) memcpy(&b.rgba[size_t(y) * w * 4], static_cast<char*>(m.pData) + size_t(y) * m.RowPitch, w * 4); c->Unmap(copy.Get(), 0);
     printf("picture: %s\n", codlui::SavePicture(to, b) ? "saved" : "FAILED");
@@ -46,11 +46,11 @@ int main(int argc, char** argv)
     ui.Run("local s = 0; for i = 1, 5 do for j = 1, 3 do if j == 2 then goto basicblock_1: end s = s + j end end; return s .. ' ' .. (6 | 1) .. ' ' .. (1 << 3 & 12) .. ' ' .. tostring(5 & 4 ~= 0)", out); printf("language: %s (20 7 8 true)\n", out.c_str());
     t = Clock::now(); ui.Require(argv[4]); printf("map's HUD: %.0f ms, %zu errors\n", since(t), ui.Errors().size());
     t = Clock::now(); const bool shown = ui.Show(argv[5]); printf("menu %s: %s, %.0f ms, %zu elements\n", argv[5], shown ? "shown" : "FAILED", since(t), ui.Elements());
-    // a player in round 1 with the start weapon
-    ui.Run("for _, b in ipairs({ 'BIT_HUD_VISIBLE', 'BIT_WEAPON_HUD_VISIBLE' }) do Engine.SetModelValue(Engine.CreateModel(Engine.GetModelForController(0), 'UIVisibilityBit.' .. Enum.UIVisibilityBit[b]), 1) end", out);
-    ui.Set("hudItems.playerSpawned", true); ui.Set("gameScore.roundsPlayed", 1 + (getenv("HUD_ROUND") ? atoi(getenv("HUD_ROUND")) : 1)); ui.Set("PlayerList.0.playerScore", 1340);
+    // a player in round 1 with the start weapon. The weapon comes before the HUD is visible, as in the game
     ui.Set("currentWeapon.weaponName", std::string("MR6")); ui.Set("currentWeapon.viewmodelWeaponName", std::string("pistol_standard_zm")); ui.Set("currentWeapon.equippedWeaponReference", std::string("pistol_standard_zm")); ui.Set("currentWeapon.weapon", std::string("pistol_standard_zm"));
     ui.Set("currentWeapon.clipMaxAmmo", 8); ui.Set("currentWeapon.ammoInClip", 7); ui.Set("currentWeapon.ammoStock", 32); ui.Set("currentWeapon.ammoInDWClip", -1); ui.Set("currentWeapon.updateWeaponSelect", 1);
+    ui.Run("for _, b in ipairs({ 'BIT_HUD_VISIBLE', 'BIT_WEAPON_HUD_VISIBLE' }) do Engine.SetModelValue(Engine.CreateModel(Engine.GetModelForController(0), 'UIVisibilityBit.' .. Enum.UIVisibilityBit[b]), 1) end", out);
+    ui.Set("hudItems.playerSpawned", true); ui.Set("gameScore.roundsPlayed", 1 + (getenv("HUD_ROUND") ? atoi(getenv("HUD_ROUND")) : 1)); ui.Set("PlayerList.0.playerScore", 1340);
     if (getenv("HUD_LUA")) { ui.Run(getenv("HUD_LUA"), out); printf("lua: %s\n", out.c_str()); }
     t = Clock::now(); for (int i = 0; i < (getenv("HUD_FRAMES") ? atoi(getenv("HUD_FRAMES")) : 360); ++i) ui.Tick(16.7f); std::vector<codlui::Item> items; ui.Draw(items, game->height * 16 / 9);
     printf("2 s: %.0f ms, %zu things to draw\n", since(t), items.size());

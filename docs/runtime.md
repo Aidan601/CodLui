@@ -61,7 +61,8 @@ What Black Ops Cold War added to the core, without effect on the others:
 2. `codlui_start` loads the game's LUI library.
 3. `codlui_require` the HUD's script. Create the models the game would have by now, with their first values.
 4. `codlui_show`. A menu built before a model exists never hears of it, `Engine.GetModel` gives nil.
-5. `codlui_tick` and `codlui_draw` each frame, `codlui_set_*` when something changes.
+5. The weapon's models first, then the visibility bits and `hudItems.playerSpawned`, see `t7.md`.
+6. `codlui_tick` and `codlui_draw` each frame, `codlui_set_*` when something changes.
 
 ## What the host works out
 
