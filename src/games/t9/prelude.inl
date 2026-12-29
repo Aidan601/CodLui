@@ -282,26 +282,30 @@ do
     end
     function __kills(m) m:subscribeToModel(E.CreateModel(kill, "count"), post, false) end
 end
--- the round minimap: `host.map` tells where on its picture the player stands, `mapX` and `mapY` of an objective and `host.spot0` to `host.spot15` who else is on it. Places are shares of the picture, 16 by 9
+-- the round minimap: `host.map` tells where on its picture the player stands, `mapX` and `mapY` of an objective, `host.spot0` to `host.spot15` who else is on it and `host.mark0` to `host.mark15` what. Places are shares of the picture, 16 by 9
 do
     local E, part, maps, items = Engine, Enum.CompassType.COMPASS_TYPE_PARTIAL, {}, {}
     local host = E.CreateModel(E.GetModelForController(0), "host")
-    local map, spots = E.CreateModel(host, "map"), {}
+    local map, spots, marks = E.CreateModel(host, "map"), {}, {}
     E.SetModelValue(E.CreateModel(map, "picture"), "") E.SetModelValue(E.CreateModel(map, "width"), 480)      -- units the picture is wide, a quarter for each of its pixels
     for _, field in ipairs({ "x", "y" }) do E.CreateModel(map, field) end
     for n = 0, 15 do
         spots[n] = E.CreateModel(host, "spot" .. n)
         for _, field in ipairs({ "x", "y" }) do E.CreateModel(spots[n], field) end
-        E.SetModelValue(E.CreateModel(spots[n], "team"), 0) E.SetModelValue(E.CreateModel(spots[n], "yaw"), 0)
+        for field, value in pairs({ team = 0, yaw = 0, picture = "", size = 26, alpha = 1 }) do E.SetModelValue(E.CreateModel(spots[n], field), value) end
+        marks[n] = E.CreateModel(host, "mark" .. n)
+        for _, field in ipairs({ "x", "y", "picture" }) do E.CreateModel(marks[n], field) end
     end
     local function get(m, field) return E.GetModelValue(E.CreateModel(m, field)) end
+    local zombies = string.sub(__dvar("ui_mapname") or "", 1, 3) == "zm_"
     local function tint(e, team)
+        if team == -1 and zombies then e:setRGB(CoD.WZUtility.TeamPlayerColorForClientNum(0, 0)) return end
         local own = E.x64_613F6077C07BAAD8("factions").playerFactionTeamEnum:get()
-        local c = team == "me" and { r = 1, g = 0.94, b = 0 } or ColorSet[team == 0 and "White" or team == own and "FriendlyBlue" or "EnemyOrange"]
+        local c = team == -1 and { r = 1, g = 0.94, b = 0 } or ColorSet[team == 0 and "White" or team == own and "FriendlyBlue" or "EnemyOrange"]
         e:setRGB(c.r, c.g, c.b)
     end
-    local kGoal, kMan = 36, 26
-    local kEdge, kRadius = 127, 134
+    local kGoal = 36
+    local kEdge, kRadius, kBox = 127, 134, 145
     function __element.setupCompassMap(e, kind) e:__away(true) if kind == part then maps[#maps + 1] = e end end
     function __element.setupCompassItems(e, kind) e:__away(true) if kind == part then items[#items + 1] = { at = e } end end
     function __element.x64_591EBA71C5F68727(e) e:__away(true) end                       -- the zones of a mode
@@ -327,11 +331,17 @@ do
                 local dx, dy = c * u - s * v, s * u + c * v
                 local far = math.sqrt(dx * dx + dy * dy)
                 if edge and far > kEdge then dx, dy = dx * kEdge / far, dy * kEdge / far end
-                e:__away(not edge and far > kRadius)
+                e:__away(not edge and far > kBox)
                 e:setImage(RegisterImage(picture)) e:setLeftRight(0.5, 0.5, dx - size / 2, dx + size / 2) e:setTopBottom(0.5, 0.5, dy - size / 2, dy + size / 2) e:setZRot(turn) tint(e, team)
             end
-            for n = 0, 15 do icon("spot" .. n, "icon_minimap_player_mp", kMan, get(spots[n], "x"), get(spots[n], "y"), get(spots[n], "yaw") - yaw, get(spots[n], "team")) end
-            icon("me", "icon_minimap_player_mp", kMan, x, y, 0, "me")
+            for n = 0, 15 do icon("mark" .. n, get(marks[n], "picture"), kGoal, get(marks[n], "x"), get(marks[n], "y"), 0, 0) end
+            for n = 0, 15 do
+                local spot = spots[n]
+                local own = get(spot, "picture")
+                icon("spot" .. n, own ~= "" and own or "icon_minimap_player_mp", get(spot, "size"), get(spot, "x"), get(spot, "y"), get(spot, "yaw") - yaw, get(spot, "team"))
+                list["spot" .. n]:setAlpha(get(spot, "alpha"))
+            end
+            icon("me", "icon_minimap_player_mp", 26, x, y, 0, -1)
             for n = 0, 7 do
                 local goal = E.CreateModel(host, "objective" .. n)
                 local shown = E.GetObjectiveName(0, n) and E.GetObjectiveState(0, n) == 1
@@ -343,7 +353,7 @@ do
     function __map(m)
         local function on(model, ...) for _, field in ipairs({ ... }) do m:subscribeToModel(E.CreateModel(model, field), draw, false) end end
         on(map, "picture", "width", "x", "y") on(E.GetModelForController(0).hudItems, "yaw")
-        for n = 0, 15 do on(spots[n], "x", "y", "yaw", "team") end
+        for n = 0, 15 do on(spots[n], "x", "y", "yaw", "team", "picture", "size", "alpha") on(marks[n], "x", "y", "picture") end
         for n = 0, 7 do on(E.CreateModel(host, "objective" .. n), "name", "state", "team", "mapX", "mapY") end
         draw()
     end

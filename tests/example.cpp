@@ -30,11 +30,11 @@ int main(int argc, char** argv)
     Add(ui, CODLUI_STOCK_SCRIPTS, argv[6]); Add(ui, CODLUI_IMAGES, argv[7]); Add(ui, CODLUI_FONTS, argv[8]); codlui_wait_for_pictures(ui, 1);
     if (!codlui_start(ui, device.Get()) || !codlui_require(ui, argv[3]) || !codlui_show(ui, argv[4])) { printf("%s\n", codlui_error(ui)); codlui_destroy(ui); return 1; }
 
-    // a player in round 1 with a pistol
-    codlui_run(ui, "for _, b in ipairs({ 'BIT_HUD_VISIBLE', 'BIT_WEAPON_HUD_VISIBLE' }) do Engine.SetModelValue(Engine.CreateModel(Engine.GetModelForController(0), 'UIVisibilityBit.' .. Enum.UIVisibilityBit[b]), 1) end", nullptr);
-    codlui_set_bool(ui, "hudItems.playerSpawned", 1); codlui_set_number(ui, "gameScore.roundsPlayed", 2); codlui_set_number(ui, "PlayerList.0.playerScore", 1340);
+    // a player in round 1 with a pistol. The weapon comes before the HUD is visible, as in the game
     codlui_set_text(ui, "currentWeapon.weaponName", "MR6"); codlui_set_text(ui, "currentWeapon.viewmodelWeaponName", "pistol_standard_zm"); codlui_set_text(ui, "currentWeapon.equippedWeaponReference", "pistol_standard_zm"); codlui_set_text(ui, "currentWeapon.weapon", "pistol_standard_zm");
     codlui_set_number(ui, "currentWeapon.clipMaxAmmo", 8); codlui_set_number(ui, "currentWeapon.ammoInClip", 7); codlui_set_number(ui, "currentWeapon.ammoStock", 32); codlui_set_number(ui, "currentWeapon.ammoInDWClip", -1); codlui_set_number(ui, "currentWeapon.updateWeaponSelect", 1);
+    codlui_run(ui, "for _, b in ipairs({ 'BIT_HUD_VISIBLE', 'BIT_WEAPON_HUD_VISIBLE' }) do Engine.SetModelValue(Engine.CreateModel(Engine.GetModelForController(0), 'UIVisibilityBit.' .. Enum.UIVisibilityBit[b]), 1) end", nullptr);
+    codlui_set_bool(ui, "hudItems.playerSpawned", 1); codlui_set_number(ui, "gameScore.roundsPlayed", 2); codlui_set_number(ui, "PlayerList.0.playerScore", 1340);
     for (int i = 0; i < 360; ++i) codlui_tick(ui, 16.7f);
 
     const float grey[4] = { 0.16f, 0.17f, 0.19f, 1 }; context->ClearRenderTargetView(view.Get(), grey); context->OMSetRenderTargets(1, view.GetAddressOf(), nullptr);
