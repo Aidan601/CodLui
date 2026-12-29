@@ -287,8 +287,10 @@ do
     local E, part, maps, items = Engine, Enum.CompassType.COMPASS_TYPE_PARTIAL, {}, {}
     local host = E.CreateModel(E.GetModelForController(0), "host")
     local map, spots, marks = E.CreateModel(host, "map"), {}, {}
-    E.SetModelValue(E.CreateModel(map, "picture"), "") E.SetModelValue(E.CreateModel(map, "width"), 480)      -- units the picture is wide, a quarter for each of its pixels
-    for _, field in ipairs({ "x", "y" }) do E.CreateModel(map, field) end
+    E.SetModelValue(E.CreateModel(map, "picture"), "")
+    -- units a picture is wide, measured. Without a line 480, a quarter for each of its pixels
+    local widths = { zm_silver = 1688, zm_silver_underground = 1688, zm_gold = 1688, zm_gold_firebase = 3376, zm_platinum = 2251, zm_platinum_underground = 2251, zm_tungsten = 5700, zm_tungsten_underground = 1970 }
+    for _, field in ipairs({ "x", "y", "width" }) do E.CreateModel(map, field) end
     for n = 0, 15 do
         spots[n] = E.CreateModel(host, "spot" .. n)
         for _, field in ipairs({ "x", "y" }) do E.CreateModel(spots[n], field) end
@@ -314,6 +316,7 @@ do
         local yaw = E.GetModelForController(0).hudItems.yaw:get() or 0
         local c, s = math.cos(math.rad(yaw)), math.sin(math.rad(yaw))
         if name == "" then name = "i_compass_map_" .. tostring(E.GetCurrentMap()) end
+        wide = wide or widths[string.match(name, "^i_compass_map_(.*)")] or 480
         for _, e in ipairs(maps) do
             e:__away(not x or not y)
             if x and y then
