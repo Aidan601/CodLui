@@ -194,7 +194,7 @@ end
 -- flags, bombs and hardpoints: `host.objective0` to `host.objective7` tell the name, the state, whose it is and who stands in it
 do
     local E, goals = Engine, {}
-    local fields = { name = "", state = 1, team = 0, progress = 0, flags = 0, friendly = false, enemy = false, inside = false, clamped = false, direction = 0, scale = 1 }
+    local fields = { name = "", state = 1, team = 0, progress = 0, flags = 0, friendly = false, enemy = false, inside = false, allies = 0, axis = 0, clamped = false, direction = 0, scale = 1 }
     local host = E.CreateModel(E.GetModelForController(0), "host")
     for n = 0, 7 do
         goals[n] = E.CreateModel(host, "objective" .. n)
@@ -210,10 +210,12 @@ do
     E.GetObjectiveInfo = function(name) local o = name and __data("objective:" .. tostring(name)) return o and setmetatable(o, joined) or nil end
     E.GetObjectiveState = function(_, n) return E.GetObjectiveName(0, n) and get(n, "state") or 0 end
     E.GetObjectiveTeam, E.GetObjectiveProgress, E.GetObjectiveGamemodeFlags = ask("team"), ask("progress"), ask("flags")
+    E.ObjectiveGetTeamUsingCount = function(_, n) return ((get(n, "friendly") or get(n, "inside")) and 1 or 0) + (get(n, "enemy") and 1 or 0) end
     E.ObjectiveIsPlayerUsing, E.x64_0374C7CE64998851, E.x64_25F96FB97DA543D0 = ask("inside"), ask("friendly"), ask("enemy")
     E.x64_5B5630E413946D81 = function(_, n) return (get(n, "team") or 0) ~= 0 end        -- it is owned
     E.x64_69FA966B8D63B7AF = function(_, n) local team = get(n, "team") or 0 return team ~= 0 and team == mine() end
     E.x64_517BB326A8B42F2E = function() return true end                                  -- a team may see it
+    E.getteamplatoon = function() return Enum.x64_78EE86CE494064A7.platoon_none end      -- teams of teams, only in the large modes
     E.GetObjectivePosition = function() return 0, 0, 0 end
     E.x64_4C43D7E71B1CA70B = function() return -1 end                                    -- the player who has it
     local team = E.GetTeamID
@@ -237,6 +239,8 @@ do
         if field == "screenX" or field == "screenY" or field == "scale" then if shown[n] and shown[n].objId == n then place(shown[n]) end return end
         o:create("state"):set(E.GetObjectiveState(0, n))
         o:create("team"):set(get(n, "team"))
+        o:create("gamemodeFlags"):set(get(n, "flags"))
+        o:create("alliesContesting"):set(get(n, "allies")) o:create("axisContesting"):set(get(n, "axis"))
         o:create("Progress"):set(get(n, "progress"))
         o:create("clamped"):set(get(n, "clamped"))
         o:create("direction"):set(get(n, "direction"))
@@ -250,7 +254,7 @@ do
             local o = list:create(n)
             E.x64_6FBCEA1AE9D0CF53(o, "x64_7059DF2BAFFBFC38")
             o:create("entNum"):set(-1)                                                  -- no one carries it
-            for _, field in ipairs({ "name", "state", "team", "progress", "flags", "friendly", "enemy", "inside", "clamped", "direction", "screenX", "screenY", "scale" }) do
+            for _, field in ipairs({ "name", "state", "team", "progress", "flags", "friendly", "enemy", "inside", "allies", "axis", "clamped", "direction", "screenX", "screenY", "scale" }) do
                 m:subscribeToModel(E.CreateModel(goals[n], field), function() tell(n, field) end, false)
             end
             if E.GetObjectiveName(0, n) then tell(n, "name") end
@@ -310,10 +314,22 @@ do
     end
     local kGoal = 36
     local kEdge, kRadius, kBox = 143, 134, 145
+    -- pictures of 4 by 4 frames, 30 a second: helicopters, which stay at the edge, players who fire and radiation
+    local helicopters = { x64_19045DDDE1FB7F25 = true, x64_0A6A2A558ED7BEC6 = true, x64_691C5B728DD21964 = true, x64_7299FE976394B75F = true, x64_0224D438F4479E68 = true }
+    local books = { ui_hud_squadspawn_player_fire_flipbook = true, x64_0709BD77D82945E9 = true, x64_169308E654D283F4 = true, x64_4CCC3BC4D4501214 = true }
     function __element.setupCompassMap(e, kind) e:__away(true) if kind == part then maps[#maps + 1] = e end end
     function __element.setupCompassItems(e, kind) e:__away(true) if kind == part then items[#items + 1] = { at = e } end end
     function __element.x64_591EBA71C5F68727(e) e:__away(true) end                       -- the zones of a mode
-    local function draw()
+    -- the script gives each objective its picture, its color and whether it may pulse
+    local icons, draw = {}
+    local kPart = Enum.x64_71137C6C9ACC89A8.x64_350C26EBB1ECF25E
+    function E.SetObjectiveIcon(_, n, kind, picture, r, g, b) if kind == kPart then icons[n] = { picture = picture, r = r or 1, g = g or 1, b = b or 1, pulse = icons[n] and icons[n].pulse } draw() end end
+    function E.ClearObjectiveIcon(_, n, kind) if kind == kPart and icons[n] then icons[n] = nil draw() end end
+    function E.SetObjectiveIconPulse(_, n, kind, on) if kind == kPart and icons[n] then icons[n].pulse = on draw() end end
+    -- a flag pulses while one team alone takes it, not for the player who stands on it. With both teams on it, it has two halves
+    local function pulses(goal) return get(goal, "progress") > 0 and get(goal, "friendly") ~= get(goal, "enemy") and not get(goal, "inside") end
+    local function contested(goal) return get(goal, "enemy") and (get(goal, "friendly") or get(goal, "inside")) end
+    function draw()
         local x, y, wide, name = get(map, "x"), get(map, "y"), get(map, "width"), get(map, "picture")
         local yaw = E.GetModelForController(0).hudItems.yaw:get() or 0
         local c, s = math.cos(math.rad(yaw)), math.sin(math.rad(yaw))
@@ -332,16 +348,23 @@ do
         end
         for _, list in ipairs(items) do
             -- all are made in this order, the later lies above
-            local function icon(key, picture, size, mx, my, turn, team, edge)
+            local function icon(key, picture, size, mx, my, turn, team, edge, look)
                 local e = list[key]
                 if not e then e = LUI.UIImage.new(0.5, 0.5, 0, 0, 0.5, 0.5, 0, 0) e:setMaterial(LUI.UIImage.GetCachedMaterial("codlui_icon")) list.at:getParent():addElement(e) list[key] = e end
                 if not (x and y and mx and my and picture) then e:__away(true) return end
                 local u, v = (mx - x) * wide, (my - y) * wide * 9 / 16
                 local dx, dy = c * u - s * v, s * u + c * v
                 local far = math.sqrt(dx * dx + dy * dy)
+                local flies = helicopters[picture]
                 if edge and far > kEdge then dx, dy, size = dx * kEdge / far, dy * kEdge / far, size * 2 / 3 end
-                e:__away(not edge and far > kBox)
-                e:setImage(RegisterImage(picture)) e:setLeftRight(0.5, 0.5, dx - size / 2, dx + size / 2) e:setTopBottom(0.5, 0.5, dy - size / 2, dy + size / 2) e:setZRot(turn) tint(e, team)
+                if flies and far > kBox then dx, dy = dx * kBox / far, dy * kBox / far end
+                e:__away(not edge and not flies and far > kBox)
+                local cells = (flies or books[picture]) and 4 or 0
+                e:setShaderVector(0, cells, cells, 30, look and look.pulse and pulses(look.goal) and 1 or 0)
+                e:setImage(RegisterImage(picture)) e:setLeftRight(0.5, 0.5, dx - size / 2, dx + size / 2) e:setTopBottom(0.5, 0.5, dy - size / 2, dy + size / 2) e:setZRot(turn) if look then e:setRGB(look.r, look.g, look.b) else tint(e, team) end
+                local half = look and look.pulse and contested(look.goal) and ColorSet.FriendlyBlue
+                if half then e:setRGB(ColorSet.EnemyOrange.r, ColorSet.EnemyOrange.g, ColorSet.EnemyOrange.b) end
+                e:setShaderVector(1, half and half.r or 0, half and half.g or 0, half and half.b or 0, half and 1 or 0)
                 return far, math.deg(math.atan2(-dx, -dy)) % 360   -- counterclockwise, 0 is up
             end
             for n = 0, 15 do icon("mark" .. n, get(marks[n], "picture"), kGoal, get(marks[n], "x"), get(marks[n], "y"), 0, 0) end
@@ -362,8 +385,9 @@ do
             for n = 0, 7 do
                 local goal = E.CreateModel(host, "objective" .. n)
                 local shown = E.GetObjectiveName(0, n) and E.GetObjectiveState(0, n) == 1
-                local info = shown and E.GetObjectiveInfo(E.GetObjectiveName(0, n))
-                icon("goal" .. n, info and info.x64_1AA8267261655DF1, kGoal, get(goal, "mapX"), get(goal, "mapY"), 0, get(goal, "team"), true)
+                local look = shown and icons[n]
+                if look then look.goal = goal end
+                icon("goal" .. n, look and look.picture, kGoal, get(goal, "mapX"), get(goal, "mapY"), 0, 0, true, look)
             end
             -- the line of a spy plane runs over the picture's width and a margin on both sides, its picture trails behind it over all icons
             local at, box, thick = get(map, "sweep"), 310, 0.935
@@ -383,7 +407,7 @@ do
         local function on(model, ...) for _, field in ipairs({ ... }) do m:subscribeToModel(E.CreateModel(model, field), draw, false) end end
         on(map, "picture", "width", "x", "y", "sweep") on(E.GetModelForController(0).hudItems, "yaw")
         for n = 0, 15 do on(spots[n], "x", "y", "yaw", "team", "picture", "size", "alpha", "client") on(marks[n], "x", "y", "picture") end
-        for n = 0, 7 do on(E.CreateModel(host, "objective" .. n), "name", "state", "team", "mapX", "mapY") end
+        for n = 0, 7 do on(E.CreateModel(host, "objective" .. n), "name", "state", "progress", "friendly", "enemy", "inside", "mapX", "mapY") end
         draw()
     end
 end

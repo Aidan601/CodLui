@@ -148,6 +148,7 @@ float4 look(V i, bool lit)
         share2 = soft((a - e.x + w) / (2 * w)).x * soft((e.y - a + w) / (2 * w)).x;
         if (abs(v[3].y) >= 1e-4) share2 *= soft((a - e.x + v[3].y * 2) / (2 * v[3].y)).x;
     }
+    if (kind == 39 && v[0].x > 1) { float f = floor(how.y * v[0].z) % (v[0].x * v[0].y); uv = (uv + float2(f % v[0].x, floor(f / v[0].x))) / v[0].xy; }
     if (kind == 3 || kind == 10) { float2 n = max(1, v[0].xy); float f = floor(frac((kind == 3 ? how.y : 1) * v[1].x / (n.x * n.y)) * n.x * n.y); uv = (uv + float2(f % n.x, floor(f / n.x))) / n; }
     if (kind == 4) uv = (uv - 0.5) * v[0].xy + 0.5 + v[1].xy * how.y;
     if (kind == 9)
@@ -200,7 +201,7 @@ float4 look(V i, bool lit)
     if (kind == 19) { float x = clamp(uv.x, 0.01, 0.99), m = v[2].x; c *= lerp(v[0], v[1], x < m ? 0.5 * x / m : 0.5 + 0.5 * (x - m) / (1 - m)); }
     if (kind == 38 && (any(uv < 0) || any(uv > 1))) c.rgb = v[2].rgb;
     if (kind == 40) c.rgb = pow(max(c.rgb, 0), 1 / 2.2);   // its picture holds light
-    if (kind == 39) { float4 q = t.Sample(s, uv); c.rgb = q.g + (q.r - q.g) * i.c.rgb; }   // red stands for the team's color
+    if (kind == 39) { float4 q = t.Sample(s, uv); c.rgb = q.g + (q.r - q.g) * (v[1].w > 0 && uv.x > 0.5 ? v[1].rgb : i.c.rgb); if (v[0].w > 0) c.a *= 1 - abs(frac(how.y) * 2 - 1); }   // red stands for the team's color
     c.a *= share2; if (how.w > 0) c.rgb = lerp(1, c.rgb, c.a); if (how.w < 0) c.rgb *= c.a;
     return c;
 }
@@ -573,7 +574,7 @@ float4 light(V i) : SV_Target                                               // f
         {
             if (!view || out.size() + 6 > kMaxQuads * 6 || size_t(i.into) >= rooms.size() || (i.into && !rooms[size_t(i.into)].target)) return;
             const Room& in = rooms[size_t(i.into)]; const float tw = i.into ? float(in.target->w) : w, th = i.into ? float(in.target->h) : h, dx = i.into ? kIn - in.x : 0, dy = i.into ? kIn - in.y : 0; ID3D11ShaderResourceView* second = nullptr;
-            Effect fx{}; const bool group = i.of > 0; fx.how[0] = float(by.kind); fx.edge[2] = fx.edge[3] = 1; fx.how[3] = by.blend == Times ? 1.0f : by.blend == Less ? -1.0f : 0.0f; if (by.kind) memcpy(fx.v, i.shader, sizeof fx.v); if (by.kind == 3 || by.kind == 4 || (by.kind >= 6 && by.kind <= 14 && i.shader[4][0] != 0)) fx.how[1] = float(time);
+            Effect fx{}; const bool group = i.of > 0; fx.how[0] = float(by.kind); fx.edge[2] = fx.edge[3] = 1; fx.how[3] = by.blend == Times ? 1.0f : by.blend == Less ? -1.0f : 0.0f; if (by.kind) memcpy(fx.v, i.shader, sizeof fx.v); if (by.kind == 3 || by.kind == 4 || by.kind == 39 || (by.kind >= 6 && by.kind <= 14 && i.shader[4][0] != 0)) fx.how[1] = float(time);
             fx.port[0] = (i.into ? 0 : -x) - dx; fx.port[1] = (i.into ? 0 : -y) - dy; fx.port[2] = 1 / w; fx.port[3] = 1 / h;
             if (group)
             {
