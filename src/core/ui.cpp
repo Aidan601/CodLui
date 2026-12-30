@@ -386,6 +386,7 @@ namespace codlui
         static int Stencil(lua_State* L) { E(L)->stencil = lua_toboolean(L, 2) != 0; return 0; }
         static int Kind(lua_State* L, Element::Kind k) { E(L)->kind = k; return 0; }
         static int AsImage(lua_State* L) { return Kind(L, Element::Image); }
+        static int AsStreamed(lua_State* L) { E(L)->stream = Element::Loads; return AsImage(L); }
         static int Counts(lua_State* L, Element::Clock clock, double time) { Element* e = E(L); e->clock = clock; e->time = time; e->over = false; return 0; }
         static int AsGameTimer(lua_State* L) { return Counts(L, Element::Game, 0); }
         static int AsGameMinutes(lua_State* L) { return Counts(L, Element::GameMinutes, 0); }
@@ -402,7 +403,7 @@ namespace codlui
         static int AsTidyRow(lua_State* L) { E(L)->tidy = true; E(L)->backed = lua_toboolean(L, 2) != 0; return AsRow(L); }
         static int AsRoot(lua_State* L) { Element* e = E(L); e->root = true; U(L).m_root = e; return 0; }
         static int Spacing(lua_State* L) { Put(E(L), &Look::spacing, N(L, 2)); return 0; }
-        static int SetImage(lua_State* L) { E(L)->image = S(L, 2); return 0; }
+        static int SetImage(lua_State* L) { Element* e = E(L); e->image = S(L, 2); if (e->stream) e->stream = Element::Loads; return 0; }
         static int SetMaterial(lua_State* L) { E(L)->material = S(L, 2); return 0; }
         static int SetTarget(lua_State* L) { E(L)->target = S(L, 2); return 0; }
         static int SetText(lua_State* L) { E(L)->text = S(L, 2); return 0; }
@@ -595,7 +596,7 @@ namespace codlui
             { "getLocalRect", Natives::LocalRect }, { "setWidth", Natives::Width }, { "setHeight", Natives::Height }, { "getWidth", Natives::GetWidth }, { "getHeight", Natives::GetHeight },
             { "setRGB", Natives::Rgb }, { "setAlpha", Natives::Alpha }, { "getAlpha", Natives::GetAlpha }, { "setScale", Natives::Scale }, { "getScale", Natives::GetScale },
             { "setXRot", Natives::Rot<0> }, { "setYRot", Natives::Rot<1> }, { "setZRot", Natives::Rot<2> }, { "setZoom", Natives::Zoom }, { "setShaderVector", Natives::Shader }, { "setLetterSpacing", Natives::Letters }, { "setLineSpacing", Natives::Lines }, { "setupNineSliceShader", Natives::NineSlice },
-            { "setUseStencil", Natives::Stencil }, { "setupUIImage", Natives::AsImage }, { "setupUIStreamedImage", Natives::AsImage }, { "setupUIText", Natives::AsText }, { "setupUITextUncached", Natives::AsText },
+            { "setUseStencil", Natives::Stencil }, { "setupUIImage", Natives::AsImage }, { "setupUIStreamedImage", Natives::AsStreamed }, { "setupUIText", Natives::AsText }, { "setupUITextUncached", Natives::AsText },
             { "setupGameTimer", Natives::AsGameTimer }, { "setupGameTimerMinutes", Natives::AsGameMinutes }, { "setupGameTimerSeconds", Natives::AsGameSeconds }, { "setupGameTimerZombie", Natives::AsGameTimer }, { "setupEndTimer", Natives::AsEndTimer }, { "setupServerTime", Natives::AsServerTime }, { "setupPrematchTimer", Natives::AsPrematchTimer }, { "setupBombTimer", Natives::AsBombTimer },
             { "setupUITightText", Natives::AsTight }, { "setupUIVerticalList", Natives::AsColumn }, { "setupUIHorizontalList", Natives::AsRow }, { "setupResizingUIVerticalList", Natives::AsTidyColumn }, { "setupResizingUIHorizontalList", Natives::AsTidyRow }, { "setRoot", Natives::AsRoot }, { "setSpacing", Natives::Spacing },
             { "setImage", Natives::SetImage }, { "setMaterial", Natives::SetMaterial }, { "setRFTMaterial", Natives::SetTarget }, { "setTextInC", Natives::SetText }, { "getTextFromC", Natives::GetText },
@@ -755,6 +756,7 @@ namespace codlui
             if (e->left <= 0) { Finish(e, false); if (m_changes != before && !m_elements.count(id)) return; }
             else Mix(e->now, e->from, e->to, e->aimed, Eased(*e, 1 - e->left / e->length));
         }
+        if (e->stream == Element::Loads) { e->stream = Element::Loaded; Tell(e, "streamed_image_ready", 0, false); if (!m_elements.count(id)) return; }
         if (e->now.alpha <= kSeen || e->children.empty()) return;
         std::vector<std::pair<int, Element*>> children; children.reserve(e->children.size()); for (Element* c : e->children) children.emplace_back(c->id, c);
         const uint32_t since = m_changes;
