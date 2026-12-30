@@ -75,6 +75,11 @@ namespace codlui
                 for (size_t k = i + 1; k < e; ++k) lines[k].clear();
                 lines[i] = "LUI.UIList.gainFocus = function ( list, event ) return __gainListFocus( list, event )"; break;
             }
+            // the end of a notice means the queue, which the inner `element` hides
+            for (std::string& s : lines)
+            {
+                const size_t own = s.rfind("function ( element, event )"); if (own != std::string::npos && s.find("event.notificationContainer") != std::string::npos) s.replace(own, 18, "function ( _");
+            }
             // the perk lists lost an `else`: a perk that is owned went in and out again
             for (size_t i = 3; i < lines.size(); ++i)
             {

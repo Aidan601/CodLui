@@ -10,6 +10,7 @@ The extracted scripts are decompiled and some lost code. `Mend` in `src/games/t7
 - `x = a and b or c` lost the `else` around what follows it.
 - `LUI.UIList.gainFocus` is empty in every dump, `__gainListFocus` in the prelude stands in for it.
 - The perk lists lost an `else`: an owned perk was added and removed in the same pass.
+- An inner function got the parameter names of the outer one. In the queue of notices `element` then means the medal and not the queue, and a medal never goes away.
 
 ## Compiled scripts
 
