@@ -133,8 +133,8 @@ namespace codlui
             const auto need = [&](const char* path) { u.Require("x64:" + t8::Hashed(path).substr(4)); };
             need("ui/base"); if (!u.Run("return type(LUI)", out) || out != "table") { error = "the game's LUI scripts are not there"; return false; }
             u.Run("DisableGlobals = function() end", out);
-            // the mode decides which HUD parts get loaded
-            if (!u.Run("local m = string.sub(__dvar('ui_mapname') or '', 1, 3); CoD.SetupMode({ controller = 0, abbreviation = m == 'mp_' and 'MP' or m == 'cp_' and 'CP' or m == 'wz_' and 'WZ' or 'ZM' })", out)) { error = out; return false; }
+            // the mode decides which HUD parts get loaded. The wz_ maps are Outbreak, which is zombies
+            if (!u.Run("local m = string.sub(__dvar('ui_mapname') or '', 1, 3); CoD.SetupMode({ controller = 0, abbreviation = m == 'mp_' and 'MP' or m == 'cp_' and 'CP' or 'ZM' })", out)) { error = out; return false; }
             need("ui/main"); u.Run("HUD_DelayLoadMenus()", out);
             u.Run("rawset(LobbyData, 'GetCurrentMenuTarget', function() return __target end)", out);
             if (!u.Run("local r = LUI.UIRoot.new('UIRootFull', 0); r:setRoot(); r:setLeftRight(0, 1, 0, 0); r:setTopBottom(0, 1, 0, 0); LUI.roots.UIRoot0 = r", out)) { error = out; return false; }
