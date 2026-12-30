@@ -137,10 +137,10 @@ do
     E.x64_2EDFAB4EF47D2E2C = function() return 0 end   -- and has
     E.x64_1787E4B8EABFC69E = function() return {} end  -- the table of game types
     E.GetCurrentGameType = E.lobbygetgametype
-    E.x64_1412F5A7061AC076 = function() return 4 end   -- players at most
+    E.x64_1412F5A7061AC076 = function() return string.sub(__dvar("ui_mapname") or "", 1, 3) == "mp_" and 12 or 4 end   -- players at most
     E.getdvarint = function(name) return tonumber(__dvar(name) or 0) or 0 end
     E.getdvarbool = function(name) local v = __dvar(name) return v == true or (tonumber(v or 0) or 0) ~= 0 end
-    for n = 0, 3 do E.CreateModel(E.GetModelForClient(n), "x64_120C7A81DC806F29"):set(0) end    -- no one stands beyond the edge of the map
+    for n = 0, 11 do E.CreateModel(E.GetModelForClient(n), "x64_120C7A81DC806F29"):set(0) end    -- no one stands beyond the edge of the map
     local bare = Enum.dismembermentType.x64_137EDC55BB63BA33    -- asked first it is 0: a gun without an ammo mod
     E.GetModelForController(0).playerAbilities.playerGadget0.state:set(0)    -- no gadget in hand
     E.x64_26341D58561B3B7E = function(weapon) return weapon end   -- the item of a weapon, and its number
@@ -294,7 +294,7 @@ do
     for n = 0, 15 do
         spots[n] = E.CreateModel(host, "spot" .. n)
         for _, field in ipairs({ "x", "y" }) do E.CreateModel(spots[n], field) end
-        for field, value in pairs({ team = 0, yaw = 0, picture = "", size = 26, alpha = 1 }) do E.SetModelValue(E.CreateModel(spots[n], field), value) end
+        for field, value in pairs({ team = 0, yaw = 0, picture = "", size = 26, alpha = 1, client = -1 }) do E.SetModelValue(E.CreateModel(spots[n], field), value) end
         marks[n] = E.CreateModel(host, "mark" .. n)
         for _, field in ipairs({ "x", "y", "picture" }) do E.CreateModel(marks[n], field) end
     end
@@ -336,13 +336,21 @@ do
                 if edge and far > kEdge then dx, dy = dx * kEdge / far, dy * kEdge / far end
                 e:__away(not edge and far > kBox)
                 e:setImage(RegisterImage(picture)) e:setLeftRight(0.5, 0.5, dx - size / 2, dx + size / 2) e:setTopBottom(0.5, 0.5, dy - size / 2, dy + size / 2) e:setZRot(turn) tint(e, team)
+                return far, math.deg(math.atan2(-dx, -dy)) % 360   -- counterclockwise, 0 is up
             end
             for n = 0, 15 do icon("mark" .. n, get(marks[n], "picture"), kGoal, get(marks[n], "x"), get(marks[n], "y"), 0, 0) end
             for n = 0, 15 do
                 local spot = spots[n]
                 local own = get(spot, "picture")
-                icon("spot" .. n, own ~= "" and own or "icon_minimap_player_mp", get(spot, "size"), get(spot, "x"), get(spot, "y"), get(spot, "yaw") - yaw, get(spot, "team"))
+                local far, angle = icon("spot" .. n, own ~= "" and own or "icon_minimap_player_mp", get(spot, "size"), get(spot, "x"), get(spot, "y"), get(spot, "yaw") - yaw, get(spot, "team"))
                 list["spot" .. n]:setAlpha(get(spot, "alpha"))
+                -- a player beyond the edge leaves a mark on the ring, drawn by the script
+                local who = get(spot, "client")
+                if who >= 0 then
+                    local player = E.GetModelForClient(who)
+                    if angle then E.CreateModel(player, "x64_1484C96FA2B8E45E"):set(angle) end
+                    E.CreateModel(player, "x64_120C7A81DC806F29"):set(far and far > kBox and get(spot, "alpha") or 0)
+                end
             end
             icon("me", "icon_minimap_player_mp", 26, x, y, 0, -1)
             for n = 0, 7 do
@@ -356,7 +364,7 @@ do
     function __map(m)
         local function on(model, ...) for _, field in ipairs({ ... }) do m:subscribeToModel(E.CreateModel(model, field), draw, false) end end
         on(map, "picture", "width", "x", "y") on(E.GetModelForController(0).hudItems, "yaw")
-        for n = 0, 15 do on(spots[n], "x", "y", "yaw", "team", "picture", "size", "alpha") on(marks[n], "x", "y", "picture") end
+        for n = 0, 15 do on(spots[n], "x", "y", "yaw", "team", "picture", "size", "alpha", "client") on(marks[n], "x", "y", "picture") end
         for n = 0, 7 do on(E.CreateModel(host, "objective" .. n), "name", "state", "team", "mapX", "mapY") end
         draw()
     end
