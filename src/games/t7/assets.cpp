@@ -41,7 +41,8 @@ namespace codlui::t7
         };
 
         // The game's UI materials by name. Facts: docs/t7.md "Materials"
-        const Material kMaterials[] = { { "uie_wipe_delta", 7, Add }, { "uie_wipe_normal", 1, Over }, { "uie_wipe", 1, Add }, { "uie_clock_add", 2, Add }, { "uie_clock_multiply", 2, Times }, { "uie_clock", 2, Over },
+        const Material kMaterials[] = { { "codlui_compass_add", 41, Add }, { "codlui_compass", 41, Over }, { "codlui_pulse", 42, Over }, { "codlui_strip", 43, Over }, { "uie_smoke", 44, Over },
+            { "uie_wipe_delta", 7, Add }, { "uie_wipe_normal", 1, Over }, { "uie_wipe", 1, Add }, { "uie_clock_add", 2, Add }, { "uie_clock_multiply", 2, Times }, { "uie_clock", 2, Over },
             { "uie_flipbook_add", 3, Add }, { "uie_flipbook_animated", 10, Over }, { "uie_flipbook", 3, Over }, { "uie_tile_scroll_animated", 9, Add }, { "uie_tile_scroll_normal", 4, Over }, { "uie_tile_scroll", 4, Add },
             { "uie_feather_edges", 5, Over }, { "uie_feather_add", 17, Add }, { "uie_feather_multiply", 17, Times }, { "uie_feather_blend", 17, Over }, { "uie_aberration_no_blur", 6, Add }, { "uie_aberration_cheap_blur", 13, Add }, { "uie_aberration", 14, Add },
             { "uie_nineslice_add", 11, Add }, { "uie_nineslice", 11, Over }, { "uie_saturation_normal", 12, Over }, { "uie_scene_blur_pass_1_nineslice", 8, Replace }, { "uie_scene_blur_pass_1", 15, Replace }, { "uie_scene_blur_pass_2", 16, Over },
@@ -63,8 +64,9 @@ namespace codlui::t7
                 if (!have) { const std::string image = gdt.ImageOf(name); if (!image.empty()) load(Lower(image)); }
                 // stock materials whose image has another name
                 static const std::map<std::string, std::string> kStock = { { "specialty_giant_doublepoints_zombies", "specialty_giant_2x_zombies" }, { "specialty_giant_instakill_zombies", "specialty_giant_killjoy_zombies" },
-                    { "specialty_doublepoints_zombies", "specialty_2x_zombies" } };
+                    { "specialty_doublepoints_zombies", "specialty_2x_zombies" }, { "hud_horizontal_compass_minimap_t7", "t7_hud_compass" } };
                 if (!have) { const auto s = kStock.find(name); if (s != kStock.end()) load(s->second); }
+                if (!have && name.compare(0, 12, "compass_map_") == 0) load(name + "_t7");
                 return have;
             }
         };

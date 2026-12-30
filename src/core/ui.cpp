@@ -412,6 +412,7 @@ namespace codlui
         static int Align(lua_State* L) { int& a = E(L)->align; const int n = int(N(L, 2)); if (n & 7 || lua_isnil(L, 2)) a &= ~7; if (n & 56) a &= ~56; if (n & kAcross) a &= ~kAcross; if (n & kDown) a &= ~kDown; a |= n; return 0; }
         static int FontHeight(lua_State* L) { Put(E(L), &Look::fontHeight, N(L, 2)); return 0; }
         static int Away(lua_State* L) { E(L)->visible = lua_isboolean(L, 2) && !lua_toboolean(L, 2); return 0; }   // the engine shows it in the world, and nothing is there. False brings it back
+        static int Own(lua_State* L) { E(L)->own = true; return 0; }
         static int GetAlign(lua_State* L) { lua_pushinteger(L, E(L)->align); return 1; }
         static float TextWide(const Ui& u, const Element* e, std::string t, float h) { Keys(t, u.m_game); return u.measure ? u.measure(e->font, t, h, e->now.letters) : float(t.size()) * h * 0.5f; }
         static float High(Element* e) { const Look& l = Aim(e); if (l.fontHeight > 0) return l.fontHeight; return l.px[1][1] - l.px[1][0]; }
@@ -600,7 +601,7 @@ namespace codlui
             { "setupGameTimer", Natives::AsGameTimer }, { "setupGameTimerMinutes", Natives::AsGameMinutes }, { "setupGameTimerSeconds", Natives::AsGameSeconds }, { "setupGameTimerZombie", Natives::AsGameTimer }, { "setupEndTimer", Natives::AsEndTimer }, { "setupServerTime", Natives::AsServerTime }, { "setupPrematchTimer", Natives::AsPrematchTimer }, { "setupBombTimer", Natives::AsBombTimer },
             { "setupUITightText", Natives::AsTight }, { "setupUIVerticalList", Natives::AsColumn }, { "setupUIHorizontalList", Natives::AsRow }, { "setupResizingUIVerticalList", Natives::AsTidyColumn }, { "setupResizingUIHorizontalList", Natives::AsTidyRow }, { "setRoot", Natives::AsRoot }, { "setSpacing", Natives::Spacing },
             { "setImage", Natives::SetImage }, { "setMaterial", Natives::SetMaterial }, { "setRFTMaterial", Natives::SetTarget }, { "setTextInC", Natives::SetText }, { "getTextFromC", Natives::GetText },
-            { "setTTF", Natives::Font }, { "setFont", Natives::Font }, { "__away", Natives::Away }, { "setAlignment", Natives::Align }, { "setFontHeight", Natives::FontHeight }, { "getAlignment", Natives::GetAlign }, { "getTextWidth", Natives::TextWidth }, { "getGlobalTextWidth", Natives::TextWidth }, { "getTextWidthAndHeight", Natives::TextSize },
+            { "setTTF", Natives::Font }, { "setFont", Natives::Font }, { "__away", Natives::Away }, { "__own", Natives::Own }, { "setAlignment", Natives::Align }, { "setFontHeight", Natives::FontHeight }, { "getAlignment", Natives::GetAlign }, { "getTextWidth", Natives::TextWidth }, { "getGlobalTextWidth", Natives::TextWidth }, { "getTextWidthAndHeight", Natives::TextSize },
             { "beginAnimation", Natives::BeginAnimation }, { "completeAnimation", Natives::CompleteAnimation }, { "registerAnimationState", Natives::RegisterState }, { "animateToState", Natives::AnimateToState },
             { "subscribeToModel", Natives::Subscribe }, { "removeSubscription", Natives::Unsubscribe }, { "unsubscribeFromAllModelsInC", Natives::UnsubscribeAll }, { "setModelInC", Natives::SetElementModel },
             { "getModel", Natives::GetElementModel }, { "setLayoutCached", Natives::Nothing }, { "getNextRect", Natives::LocalRect }, { "getRect", Natives::ScreenRect }, { "isInFocus", Natives::InFocus }, { "setFocus", Natives::Focus }, { "isVisible", Natives::Visible },
@@ -798,7 +799,7 @@ namespace codlui
     {
         const Look& l = e->now; Place at; at.tint[3] = l.alpha * in.tint[3]; if (!e->visible || at.tint[3] <= kSeen || l.scale == 0 || l.tall == 0) return;
         Size(e, at.w, at.h, in.w, in.h); if (placed && e->kind == Element::Text) at.w = placed[2]; const float w = at.w, h = at.h, x = placed ? placed[0] : e->tight && l.at[0][0] == 1 ? in.w + l.px[0][1] - w : l.at[0][0] * in.w + l.px[0][0], y = placed ? placed[1] : l.at[1][0] * in.h + l.px[1][0];
-        at.x = in.x + x; at.y = in.y + y; at.into = in.into; at.mask = in.mask; for (int k = 0; k < 3; ++k) at.tint[k] = in.tint[k] * l.rgb[k];
+        at.x = in.x + x; at.y = in.y + y; at.into = in.into; at.mask = in.mask; for (int k = 0; k < 3; ++k) at.tint[k] = (e->own ? 1 : in.tint[k]) * l.rgb[k];
         // about the middle and in this order: toward the camera, scale, turns about y, x and z. m: 3 rows of 4
         const auto rad = [](float deg) { return deg * kPi / 180; };
         const float sy = std::sin(rad(l.rot[1])), cy = std::cos(rad(l.rot[1])), sx = std::sin(rad(l.rot[0])), cx = std::cos(rad(l.rot[0])), sz = std::sin(-rad(l.rot[2])), cz = std::cos(-rad(l.rot[2])), k = l.scale, v = l.tall;

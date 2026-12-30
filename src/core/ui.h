@@ -38,7 +38,7 @@ namespace codlui
         Element* parent = nullptr; std::vector<Element*> children;
         Look now, from, to; uint64_t aimed = 0, has = 0;    // the numbers of `to` that were set, the ones ever set
         float nine[2] = {};               // a nine slice picture's corner in units
-        bool focus = false, laid = false, moving = false, easeIn = false, easeOut = false, stencil = false, visible = true, root = false, tight = false, tidy = false, backed = false;   // tidy: a list whose invisible items take no space. backed: its first item lies behind it
+        bool focus = false, laid = false, moving = false, easeIn = false, easeOut = false, stencil = false, visible = true, root = false, tight = false, tidy = false, backed = false, own = false;   // own: the parents do not tint it. tidy: a list whose invisible items take no space. backed: its first item lies behind it
         enum Stream : uint8_t { Whole, Loads, Loaded }; Stream stream = Whole;   // a picture that tells its script once it is there
         int tween = 0; float left = 0, length = 0, priority = 0; std::string motion; std::vector<Track> tracks;
         std::string image, material, target, text, font; int align = 0; uint32_t model = 0;

@@ -94,6 +94,93 @@ __gainListFocus = function(list, event)
     return true
 end
 __element.setupClientStatusImage = function(e) e:setImage(RegisterImage("blacktransparent")) end   -- dead or downed, not told apart
+-- the multiplayer minimap: `host.map` tells where on its picture the player stands, `host.spot0` to `host.spot15` who else is on it and `host.mark0` to `host.mark15` what. Facts: docs/t7.md "Minimap"
+do
+    local E, part, maps, items, strips = Engine, Enum.CompassType.COMPASS_TYPE_PARTIAL, {}, {}, {}
+    local host = E.CreateModel(E.GetModelForController(0), "host")
+    local map, spots, marks = E.CreateModel(host, "map"), {}, {}
+    local function has(m, fields) for field, value in pairs(fields) do E.SetModelValue(E.CreateModel(m, field), value) end end
+    local function get(m, field) return E.GetModelValue(E.CreateModel(m, field)) end
+    has(map, { picture = "", range = 2000, yaw = 0, north = 0 })
+    for n = 0, 15 do
+        spots[n], marks[n] = E.CreateModel(host, "spot" .. n), E.CreateModel(host, "mark" .. n)
+        has(spots[n], { team = 1, yaw = 0, picture = "", size = 18.75, alpha = 1 })
+        has(marks[n], { team = 0, picture = "", size = 24, pulse = false })
+    end
+    local kGrow, kWide, kHigh = 1.33, 282, 163             -- the engine draws all icons a third larger
+    local kIn, kFoe = { 0.09, 0.12 }, 0.75                 -- icons stop at this share of the box, enemies farther out
+    local kCut = { 43.2 / 688, 29.9 / 400, 5 / 688, 5 / 400 }   -- the frame of the engine's mask
+    local function tint(e, team)
+        local own = E.GetModelValue(E.CreateModel(E.GetModelForController(0), "factions.playerFactionTeamEnum")) or 1
+        local c = ColorSet[team == -1 and "PlayerYellow" or team == own and "FriendlyBlue" or team == 0 and "White" or "EnemyOrange"]
+        e:setRGB(c.r, c.g, c.b)
+    end
+    local function box(e)
+        local w, h = e:getWidth() or 0, e:getHeight() or 0
+        if w > 0 and h > 0 then return w, h end
+        return kWide, kHigh
+    end
+    local function draw()
+        local x, y, wide, yaw, range = get(map, "x"), get(map, "y"), get(map, "width"), get(map, "yaw"), get(map, "range")
+        for _, strip in ipairs(strips) do strip.at:setShaderVector(1, strip.start - yaw % 360 / 360, 0, 0, 0) end
+        local high, name = get(map, "height") or wide, get(map, "picture")
+        local there = x and y and wide
+        local turn = yaw - get(map, "north")
+        local c, s = math.cos(math.rad(turn)), math.sin(math.rad(turn))
+        if name == "" then name = "compass_map_" .. tostring(__dvar("ui_mapname")) end
+        for _, e in ipairs(maps) do
+            e:__away(not there)
+            if there then
+                local w, h = box(e)
+                local one = range / h                      -- the box is as high as the range
+                e:setImage(RegisterImage(name)) e:setMaterial(LUI.UIImage.GetCachedMaterial("codlui_compass_add"))
+                e:setShaderVector(0, x, y, one / wide, one / high) e:setShaderVector(1, c, s, w, h) e:setShaderVector(2, kCut[1], kCut[2], kCut[3], kCut[4])
+            end
+        end
+        for _, list in ipairs(items) do
+            local w, h = box(list.at)
+            local one = h / range
+            local function icon(key, picture, size, mx, my, angle, team, edge, pulse)
+                local e = list[key]
+                if not e then e = LUI.UIImage.new() e:__own() list.at:getParent():addElement(e) list[key] = e end   -- all of them, the later lies above
+                if not (there and mx and my and picture and picture ~= "") then e:__away(true) return e end
+                local u, v = (mx - x) * wide * one, (my - y) * high * one
+                local dx, dy = c * u - s * v, s * u + c * v
+                local px, py = w * (0.5 - kIn[1] * edge), h * (0.5 - kIn[2] * edge)
+                local out = math.max(math.abs(dx) / px, math.abs(dy) / py, 1)   -- along the line to the middle
+                dx, dy, size = dx / out, dy / out, size * kGrow
+                e:__away(false) e:setImage(RegisterImage(picture)) e:setMaterial(pulse and LUI.UIImage.GetCachedMaterial("codlui_pulse") or nil)
+                e:setLeftRight(false, false, dx - size / 2, dx + size / 2) e:setTopBottom(false, false, dy - size / 2, dy + size / 2) e:setZRot(angle) tint(e, team)
+                return e
+            end
+            for n = 0, 15 do local m = marks[n] icon("mark" .. n, get(m, "picture"), get(m, "size"), get(m, "x"), get(m, "y"), 0, get(m, "team"), 1, get(m, "pulse")) end
+            local own = E.GetModelValue(E.CreateModel(E.GetModelForController(0), "factions.playerFactionTeamEnum")) or 1
+            for _, friend in ipairs({ true, false }) do    -- enemies lie above
+                for n = 0, 15 do
+                    local spot = spots[n]
+                    local picture, team = get(spot, "picture"), get(spot, "team")
+                    if picture == "" then picture = friend and "uie_t7_hud_waypoints_compassping_friendly_mp" or "uie_t7_hud_waypoints_compassping_enemy" end
+                    local e = icon((friend and "friend" or "foe") .. n, (team == own) == friend and picture, get(spot, "size"), get(spot, "x"), get(spot, "y"), get(spot, "yaw") - yaw, team, friend and 1 or kFoe)
+                    e:setAlpha(get(spot, "alpha"))
+                end
+            end
+            icon("me", "uie_t7_hud_waypoints_compassping_player", 20, x, y, 0, -1, 1)
+        end
+    end
+    local function watch(e)
+        local function on(model, ...) for _, field in ipairs({ ... }) do e:subscribeToModel(E.CreateModel(model, field), draw, false) end end
+        on(map, "picture", "x", "y", "width", "height", "range", "yaw", "north")
+        for n = 0, 15 do on(spots[n], "x", "y", "yaw", "team", "picture", "size", "alpha") on(marks[n], "x", "y", "team", "picture", "size", "pulse") end
+    end
+    __element.setupCompassMap = function(e, kind) e:__away(true) if kind == part then maps[#maps + 1] = e watch(e) end end
+    __element.setupCompassItems = function(e, kind) e:__away(true) if kind == part then items[#items + 1] = { at = e } end end
+    __element.setupCompassOverlay = function(e) e:__away(true) end
+    __element.setupHorizontalCompass = function(e, start)
+        strips[#strips + 1] = { at = e, start = start }
+        e:setMaterial(LUI.UIImage.GetCachedMaterial("codlui_strip")) e:setShaderVector(1, start, 0, 0, 0)
+        e:subscribeToModel(E.CreateModel(map, "yaw"), draw, false)
+    end
+end
 -- LUI's own classes end at UIElement, below it is the engine
 function __ready()
     setmetatable(LUI.UIElement, { __index = function(_, k)
