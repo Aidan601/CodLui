@@ -78,6 +78,7 @@ Some engine functions answer from the weapon or the match, which a HUD library d
 | bomb timers | `host.bombA`, `host.bombB` (server time in ms) |
 | flags and their markers, Cold War | `host.objective0` to `host.objective7`, see `t9.md` |
 | the minimap, Black Ops III | `host.map`, `host.spot0` to `host.spot15`, `host.mark0` to `host.mark15`, see `t7.md` |
+| flags and their markers, Black Ops III | `host.objective0` to `host.objective7`, `host.ads`, see `t7.md` |
 | downed players, Black Ops III | `host.down0` to `host.down3`, see `t7.md` |
 | the round minimap, Cold War | `host.map`, `host.spot0` to `host.spot15`, see `t9.md` |
 | a line of the kill feed, Cold War | `host.kill`, see `t9.md` |
@@ -131,4 +132,4 @@ A map's scripts are not trusted: no files, no processes, no `debug`, no loading 
 
 ## Not there
 
-Waypoints, compass, bleed out bar, gadget slots, the scoreboard's rank icon.
+Black Ops 4: markers in the world. Bleed out bar, gadget slots, the scoreboard's rank icon.

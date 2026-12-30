@@ -23,6 +23,7 @@ Engine.IsZombiesGame = function() return kind ~= "mp_" and kind ~= "cp_" end
 Engine.CurrentSessionMode = function() return kind == "mp_" and Enum.eModes.MODE_MULTIPLAYER or kind == "cp_" and Enum.eModes.MODE_CAMPAIGN or Enum.eModes.MODE_ZOMBIES end
 Engine.GetCurrentMode = Engine.CurrentSessionMode
 Engine.SplitscreenNum = function() return 1 end
+Engine.SnapshotDeltaTime = function() return 0 end
 Engine.GetCurrentPlatform = function() return "pc" end
 __dvar("com_maxclients", 4); __dvar("cg_ScoresPing_Interval", 1); __dvar("ui_gametype", "zclassic"); __dvar("cg_development", false)
 __player = { playerName = "Tester", score = 500, scoreVisible = 1, rankNum = "1", clanAbbrev = "", clientNum = 0, playerConnected = 1, zombiePlayerIcon = "uie_t7_zm_hud_score_char1", playerScoreShown = 1 }
@@ -53,8 +54,17 @@ local stat = {}; set(stat, { __index = function() return stat end }); rawset(sta
 Engine.GetPlayerStats = function() return stat end
 Engine.GetSelectedGestureForHero = function() return 0 end
 Engine.GetHeroBundleInfo = function() return {} end
--- the objectives' json is not in the tools, the scripts stop at an empty list
-Engine.BuildObjectivesTable = function() return { { id = "none" } } end
+-- the objectives are in a json of the game, the scripts stop at an empty list
+local listed
+local function goals()
+    if not listed then listed = (__data("objectives") or {}).data or {} if #listed == 0 then listed[1] = { id = "none" } end end
+    return listed
+end
+Engine.BuildObjectivesTable = function() local all = {} for n, goal in ipairs(goals()) do all[n] = goal end return all end
+Engine.StructTableLookupString = function(name, key, value, field)
+    if name == "objectives" then for _, goal in ipairs(goals()) do if goal[key] == value then return tostring(goal[field] or "") end end end
+    return ""
+end
 Engine.GetGDTMapsTable = function() return {} end
 Engine.GetCurrentGameType = function() return "zclassic" end
 -- the scoreboard's models are the engine's
@@ -181,9 +191,26 @@ do
         e:subscribeToModel(E.CreateModel(map, "yaw"), draw, false)
     end
 end
+)LUA"
+R"LUA(
+-- a point outside of the frame moves along its line to the middle, the frame's corners are round. The insets are pixels of a 1080 line screen. Facts: docs/t7.md "Held at the edge"
+local kWide, kHigh = 1280, 720
+local function edge(x, y, left, right, top, bottom)
+    local round, out = 157.5, false
+    local x0, x1, y0, y1 = left / 1.5 - kWide / 2, kWide / 2 - right / 1.5, top / 1.5 - kHigh / 2, kHigh / 2 - bottom / 1.5
+    local dx, dy = x - kWide / 2, y - kHigh / 2
+    local function shrink(by) dx, dy, out = dx * by, dy * by, true end
+    if dx < x0 then shrink(x0 / dx) elseif dx > x1 then shrink(x1 / dx) end
+    if dy < y0 then shrink(y0 / dy) elseif dy > y1 then shrink(y1 / dy) end
+    local cx, cy = dx < 0 and x0 + round or x1 - round, dy < 0 and y0 + round or y1 - round
+    local u, v = dx - cx, dy - cy
+    local far = math.sqrt(u * u + v * v)
+    if far > round and u * dx > 0 and v * dy > 0 then dx, dy, out = cx + u / far * round, cy + v / far * round, true end
+    return kWide / 2 + dx, kHigh / 2 + dy, out
+end
 -- downed players in zombies: `host.down0` to `host.down3` tell where each one is on the screen. Facts: docs/t7.md "Downed players"
 do
-    local E, kWide, kHigh, kSide, kTop = Engine, 1280, 720, 120, 80
+    local E = Engine
     local host = E.CreateModel(E.GetModelForController(0), "host")
     local function shrink(distance)                        -- eased twice, as the engine does it
         local t = math.min(math.max((distance - 100) / 900, 0), 1)
@@ -197,23 +224,123 @@ do
         local function get(field) return E.GetModelValue(E.CreateModel(down, field)) or 0 end
         local function put(field, value) if own then E.SetModelValue(E.CreateModel(own, field), value) end end
         local function place()
-            local state, dx, dy, scale, edge = get("state"), get("x") - kWide / 2, get("y") - kHigh / 2, 0.5, false
-            if state == 3 then dx, dy = 0, 0
-            else
-                local out = math.max(math.abs(dx) / (kWide / 2 - kSide), math.abs(dy) / (kHigh / 2 - kTop))
-                edge = state ~= 0 and out > 1
-                if edge then put("arrowAngle", math.deg(math.atan2(-dy, dx))) dx, dy, scale = dx / out, dy / out, 0.43 else scale = shrink(get("distance")) end
+            local state, x, y, scale, out = get("state"), kWide / 2, kHigh / 2, 0.5, false
+            if state ~= 3 then
+                x, y, out = edge(get("x"), get("y"), 120, 120, 80, 80)
+                out = out and state ~= 0
+                if out then put("arrowAngle", math.deg(math.atan2(kHigh / 2 - y, x - kWide / 2))) scale = 0.43 else scale = shrink(get("distance")) end
             end
-            local x, y = kWide / 2 + dx, kHigh / 2 + dy
             e:setLeftRight(true, false, x, x) e:setTopBottom(true, false, y, y) e:setScale(scale)
             put("clockPercent", get("clock"))
             if state < 2 then put("bleedOutPercent", get("clock")) end   -- in the game a script sets this one
-            put("stateFlags", state == 0 and 0 or 1 + (state >= 2 and 2 or 0) + (edge and 4 or 0))
+            put("stateFlags", state == 0 and 0 or 1 + (state >= 2 and 2 or 0) + (out and 4 or 0))
         end
         for _, field in ipairs({ "x", "y", "distance", "state", "clock" }) do e:subscribeToModel(E.CreateModel(down, field), place, false) end
         return n + 1 < 4                                   -- the script makes one more as long as this is true
     end
 end
+-- flags, bombs and other goals: `host.objective0` to `host.objective7` tell the name, whose it is, who stands in it and where it is on the screen. Facts: docs/t7.md "Markers in the world"
+do
+    local E, spots = Engine, {}
+    local all = { name = "", state = 1, team = 0, progress = 0, friendly = false, enemy = false, inside = false, seen = true }
+    local own = E.GetModelForController(0)
+    local host = E.CreateModel(own, "host")
+    for n = 0, 7 do
+        spots[n] = E.CreateModel(host, "objective" .. n)
+        for field, value in pairs(all) do E.SetModelValue(E.CreateModel(spots[n], field), value) end
+        for _, field in ipairs({ "x", "y" }) do E.CreateModel(spots[n], field) end
+    end
+    local function get(n, field) local spot = spots[tonumber(n)] return spot and E.GetModelValue(E.CreateModel(spot, field)) end
+    local function told(path) return tonumber(E.GetModelValue(E.CreateModel(own, path))) or 0 end
+    local function ask(field) return function(_, n) return get(n, field) or all[field] end end
+    local function mine() return told("factions.playerFactionTeamEnum") end
+    E.GetTeamID = function(_, client) return client == 0 and mine() or 0 end
+    E.GetObjectiveName = function(_, n) local name = get(n, "name") return name ~= "" and name or nil end
+    E.GetObjectiveInfo = function(name) for _, goal in ipairs(goals()) do if goal.id == name then return goal end end end
+    E.GetObjectiveState = function(_, n) return E.GetObjectiveName(0, n) and get(n, "state") or 0 end
+    E.GetObjectiveTeam, E.GetObjectiveProgress, E.ObjectiveIsPlayerUsing = ask("team"), ask("progress"), ask("inside")
+    E.ObjectiveIsTeamUsing = function(_, n, team) if team == mine() then return get(n, "friendly") or get(n, "inside") end return get(n, "enemy") end
+    E.ObjectiveIsAnyOtherTeamUsing = function(_, n, team) return E.ObjectiveIsTeamUsing(0, n, team == mine() and -1 or mine()) end
+    E.ObjectiveGetTeamUsingCount = function(_, n) return ((get(n, "friendly") or get(n, "inside")) and 1 or 0) + (get(n, "enemy") and 1 or 0) end
+    E.GetObjectiveEntity = nothing                         -- no one carries it
+    E.GetObjectivePosition = function() return 0, 0, 0 end
+
+    local pads = kind == "mp_" and { 103, 52, 50, 0 } or kind == "cp_" and { 103, 52, 4, 30 } or { 10, 10, 4, 30 }
+    local side, high, alpha = __element.setLeftRight, __element.setTopBottom, __element.setAlpha
+    local pointers = setmetatable({}, { __mode = "k" })
+    local function place(e)
+        local n, box = e.__goal, e.__box
+        local x, y = get(n, "x"), get(n, "y")
+        if not e.__held and x and y then
+            local out, wide, tall = false, box[2] - box[1], box[4] - box[3]
+            if e.__clamp then
+                x, y, out = edge(x, y, pads[1] * 1.5 + 54 - wide / 2, pads[2] * 1.5 + 54 - wide / 2, pads[3] * 1.5 + 54 - tall / 2, pads[4] * 1.5 + 54 - tall / 2)
+                if out ~= (e.__out or false) then e.__out, e.__seen = out, nil e:processEvent({ name = out and "entity_container_clamped" or "entity_container_unclamped", controller = 0 }) end
+            end
+            side(e, true, false, x + box[1], x + box[2]) high(e, true, false, y + box[3], y + box[4])
+            local seen = get(n, "seen") == true
+            if not out and seen ~= e.__seen and e.SetWaypointState then e.__seen = seen e:SetWaypointState(seen and "waypoint_line_of_sight" or "waypoint_out_of_line_of_sight") end
+            local arrow = pointers[e]
+            if arrow then
+                local _, _, l, r = arrow:getLocalLeftRight()
+                local _, _, t, b = arrow:getLocalTopBottom()
+                local ax, ay = x + (box[1] + box[2] + l + r) / 2, y + (box[3] + box[4] + t + b) / 2
+                arrow:setZRot(math.deg(math.atan2(kHigh / 2 - ay, ax - kWide / 2)) + arrow.__turn)
+            end
+        end
+        local shown = (x and y or e.__held) and not (kind == "mp_" and told("isInPrematchPeriod") == 1) and 1 or 0
+        if e.__fade and x and y then                       -- while aiming, those near the middle fade
+            local u, v = x + box[1] + (box[1] + box[2]) / 2 - kWide / 2, y + box[3] + (box[3] + box[4]) / 2 - kHigh / 2
+            local rest = 1 - math.min(math.max(told("host.ads"), 0), 1)
+            shown = shown * (rest + (1 - rest) * math.min((u * u + v * v) / 90000, 1))
+        end
+        alpha(e, (e.__alpha or 1) * shown)
+    end
+    function __element.setupWaypointContainer(e, n)
+        local first = not e.__goal
+        e.__goal = n
+        if first then
+            local _, _, l, r = e:getLocalLeftRight()
+            local _, _, t, b = e:getLocalTopBottom()
+            e.__box = { l, r, t, b }
+            e.setLeftRight = function(_, a, b2, left, right) if e.__held then return side(e, a, b2, left, right) end e.__box[1], e.__box[2] = left, right place(e) end
+            e.setTopBottom = function(_, a, b2, top, bottom) if e.__held then return high(e, a, b2, top, bottom) end e.__box[3], e.__box[4] = top, bottom place(e) end
+            e.setAlpha = function(_, value) e.__alpha = value place(e) end
+            for _, field in ipairs({ "x", "y", "seen" }) do e:subscribeToModel(E.CreateModel(spots[n], field), function() place(e) end, false) end
+            for _, path in ipairs({ "host.ads", "isInPrematchPeriod" }) do e:subscribeToModel(E.CreateModel(own, path), function() place(e) end, false) end
+        end
+        place(e)
+    end
+    function __element.setEntityContainerClamp(e, on) e.__clamp = on end
+    function __element.setEntityContainerFadeWhenTargeted(e, on) e.__fade = on end
+    function __element.setEntityContainerStopUpdating(e, held) e.__held = held end
+    for _, name in ipairs({ "setEntityContainerScale", "setEntityContainerScaleClamp", "setEntityContainerFadeWhenInCombat", "setEntityContainerHideOutRange", "clearEntityMidpoint" }) do __element[name] = nothing end
+    function __element.setupEdgePointer(e, turn) local at = e:getParent() e.__turn = turn if at then pointers[at] = e if at.__goal then place(at) end end end
+    function __element.setupUIElement(e) local at = e:getParent() if at and pointers[at] == e then pointers[at] = nil end end
+    function __element.setup3dPointer(e) e:setAlpha(0) end   -- points where a carried thing's top points, there is none here
+    function __element.setupDistanceIndicator(e) e:setText("") end
+
+    local function tell(n, field)
+        local goal = E.CreateModel(own, "objective" .. n)
+        local function put(name, value) E.SetModelValue(E.CreateModel(goal, name), value) end
+        put("state", E.GetObjectiveState(0, n)) put("progress", get(n, "progress"))
+        put("clientUseMask", (get(n, "friendly") and 1 or 0) + (get(n, "enemy") and 2 or 0) + (get(n, "inside") and 4 or 0))
+        if field == "team" then E.ForceNotifyModelSubscriptions(E.CreateModel(goal, "updateTime")) end
+        if field == "name" and E.GetObjectiveName(0, n) then local new = E.CreateModel(own, "newObjectiveType0") E.SetModelValue(new, n) E.ForceNotifyModelSubscriptions(new) end
+    end
+    for n = 0, 7 do E.SetModelValue(E.CreateModel(own, "objective" .. n .. ".entNum"), 1023) E.CreateModel(own, "objective" .. n .. ".updateTime") end
+    local heard = false
+    function __objectives(m)
+        if heard then return end
+        heard = true
+        for n = 0, 7 do
+            for field in pairs(all) do if field ~= "seen" then m:subscribeToModel(E.CreateModel(spots[n], field), function() tell(n, field) end, false) end end
+            if E.GetObjectiveName(0, n) then tell(n, "name") end
+        end
+    end
+end
+)LUA"
+R"LUA(
 -- LUI's own classes end at UIElement, below it is the engine
 function __ready()
     setmetatable(LUI.UIElement, { __index = function(_, k)

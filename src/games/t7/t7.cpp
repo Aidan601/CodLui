@@ -2,6 +2,8 @@
 #include "t7.h"
 #include "../../core/ui.h"
 #include <cstring>
+#include <fstream>
+#include <mutex>
 #include <sstream>
 
 namespace codlui
@@ -22,8 +24,42 @@ namespace codlui
             if (key != "maxrank") return nullptr; const std::string kind = map.substr(0, 3); return kind == "mp_" ? "54" : kind == "cp_" ? "19" : "34";
         }
 
+        std::string g_goals; std::mutex g_lock;
+
+        // JSON as a Lua table
+        std::string Table(const std::string& json)
+        {
+            std::string lua;
+            for (size_t i = 0; i < json.size(); ++i)
+            {
+                const char c = json[i];
+                if (c == '"')
+                {
+                    size_t e = i + 1; while (e < json.size() && json[e] != '"') e += json[e] == '\\' ? 2 : 1;
+                    const std::string text = json.substr(i, e + 1 - i); size_t n = e + 1; while (n < json.size() && isspace(static_cast<unsigned char>(json[n]))) ++n;
+                    const bool key = n < json.size() && json[n] == ':'; lua += key ? "[" + text + "]=" : text; i = key ? n : e; continue;
+                }
+                if (!json.compare(i, 4, "null")) { lua += "nil"; i += 3; } else lua += c == '[' ? '{' : c == ']' ? '}' : c;
+            }
+            return lua;
+        }
+
+        // The goals of a mode are in `gamedata/tables/mp/mp_objectives.json`, a map's own in `common/objectives.json`
+        void ReadGoals(const Ui& u)
+        {
+            const std::string kind = u.map.substr(0, 3) == "mp_" ? "mp" : u.map.substr(0, 3) == "cp_" ? "cp" : "zm"; std::lock_guard<std::mutex> hold(g_lock); g_goals.clear();
+            for (const auto* folders : { &u.roots, &u.stock }) for (const std::string& folder : *folders) for (const std::string& name : { kind + "\\" + kind + "_objectives", std::string("common\\objectives") })
+            {
+                std::ifstream in(folder + "\\gamedata\\tables\\" + name + ".json", std::ios::binary); if (!in) continue;
+                std::stringstream all; all << in.rdbuf(); g_goals = "return " + Table(all.str()); return;
+            }
+        }
+
+        bool Data(const std::string& name, std::string& lua) { std::lock_guard<std::mutex> hold(g_lock); if (name != "objectives" || g_goals.empty()) return false; lua = g_goals; return true; }
+
         bool Start(Ui& u, std::string& error)
         {
+            ReadGoals(u);
             std::string out; u.Require("ui.LUI.lui"); if (!u.Run("return type(LUI)", out) || out != "table") { error = "the game's LUI scripts are not there"; return false; }
             // decompiled scripts write to names that were locals
             u.Run("DisableGlobals = function() end", out); u.Require("ui.uieditor.colorsets"); u.Require("ui.uieditor.soundsets"); u.Require("ui.T6.CoDBase"); u.Require("lua.Shared.LuaUtils"); u.Require("ui.uieditor.conditions"); if (!u.Run("CoD.SetupMode({ controller = 0, abbreviation = 'ZM' })", out)) { error = out; return false; }
@@ -191,9 +227,10 @@ namespace codlui
     const Game& T7()
     {
         // there is no gum pack, its panel would be an empty box
-        static const Game game = { "t7", "Call of Duty: Black Ops III", kEngineModels, kZero, t7::Prelude,
+        static const Game game = [] { Game g = { "t7", "Call of Duty: Black Ops III", kEngineModels, kZero, t7::Prelude,
             "if CoD.BubbleGumPackInGame then CoD.BubbleGumPackInGame.new = function() return LUI.UIElement.new() end end",
             t7::IsCompiled, t7::FromCompiled, Mend, Start, Zombies, Cell, t7::Shaded, t7::OpenPictures, t7::FontFiles, "t7_hud_color_grad", "img_t7_hud_noise_urand" };
+            g.data = Data; g.afterShow = "__objectives(m)"; return g; }();
         return game;
     }
 }
