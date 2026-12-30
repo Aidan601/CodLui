@@ -309,7 +309,7 @@ do
         e:setRGB(c.r, c.g, c.b)
     end
     local kGoal = 36
-    local kEdge, kRadius, kBox = 127, 134, 145
+    local kEdge, kRadius, kBox = 143, 134, 145
     function __element.setupCompassMap(e, kind) e:__away(true) if kind == part then maps[#maps + 1] = e end end
     function __element.setupCompassItems(e, kind) e:__away(true) if kind == part then items[#items + 1] = { at = e } end end
     function __element.x64_591EBA71C5F68727(e) e:__away(true) end                       -- the zones of a mode
@@ -337,7 +337,7 @@ do
                 local u, v = (mx - x) * wide, (my - y) * wide * 9 / 16
                 local dx, dy = c * u - s * v, s * u + c * v
                 local far = math.sqrt(dx * dx + dy * dy)
-                if edge and far > kEdge then dx, dy = dx * kEdge / far, dy * kEdge / far end
+                if edge and far > kEdge then dx, dy, size = dx * kEdge / far, dy * kEdge / far, size * 2 / 3 end
                 e:__away(not edge and far > kBox)
                 e:setImage(RegisterImage(picture)) e:setLeftRight(0.5, 0.5, dx - size / 2, dx + size / 2) e:setTopBottom(0.5, 0.5, dy - size / 2, dy + size / 2) e:setZRot(turn) tint(e, team)
                 return far, math.deg(math.atan2(-dx, -dy)) % 360   -- counterclockwise, 0 is up
