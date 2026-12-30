@@ -1,4 +1,14 @@
 R"LUA(
+-- only Black Ops III's enums are known. A name they lack gets a number that differs from the others of its enum
+do
+    local function open(e)
+        local n = -1 for _, v in pairs(e) do if v > n then n = v end end
+        return setmetatable(e, { __index = function(s, k) if type(k) ~= "string" then return nil end n = n + 1 rawset(s, k, n) return n end })
+    end
+    for _, e in pairs(Enum) do open(e) end
+    setmetatable(Enum, { __index = function(t, k) local e = open({}) rawset(t, k, e) return e end })
+    Enum.LUIAlignment.LUI_ALIGNMENT_CENTRE = 2
+end
 -- a model is an object: methods, and its children by name
 local E, call, el = Engine, {}, __element
 function call.create(m, name) return E.CreateModel(m, name) end

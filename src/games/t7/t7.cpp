@@ -151,6 +151,34 @@ namespace codlui
                 const auto ends = [&](const char* s) { const size_t k = strlen(s); return n > k && !lines[i].compare(n - k, k, s) && lines[i].find(' ', d + 3) == lines[i].find(' ', n - k); };
                 if (ends("_arg0.vCount > 1 then") || ends("_arg0.hCount >= 1 then")) { lines[i - 1].clear(); lines[i].replace(d, 3, "elseif "); }
             }
+            // queues of messages lost an `else`: the first one that waits went on to the line for all later ones
+            for (size_t i = 0; i + 6 < lines.size(); ++i)
+            {
+                const size_t d = depth(i), is = lines[i].find(" == nil then"); if (d == std::string::npos || is == std::string::npos || lines[i].compare(d, 3, "if ")) continue;
+                const std::string tabs(d, '\t'), last = lines[i].substr(d + 3, is - d - 3);
+                if (lines[i + 2] != tabs + "end" || lines[i + 3] != tabs + "while " + last + " and " + last + ".next ~= nil do" || lines[i + 5] != tabs + "end" || !starts(lines[i + 6], tabs + last + ".next = ")) continue;
+                lines[i + 2] = tabs + "else"; lines[i + 6] += " end";
+            }
+            // the scorestreak meter lost a pair of brackets, a `break`, and what belongs in its empty `if` came behind it
+            for (size_t i = 0; i + 4 < lines.size(); ++i)
+            {
+                const std::string most = "CoD.CACUtility.maxScorestreaks"; const size_t mod = lines[i].find(most + " - 1 % " + most), d = depth(i); if (mod == std::string::npos || lines[i].compare(d, 3, "if ")) continue;
+                const std::string tabs(d, '\t'); const size_t left = lines[i].rfind(".. ", mod); size_t mid = i + 3; while (mid < lines.size() && lines[mid] != tabs + "end") ++mid;
+                size_t end = mid + 1; while (end < lines.size() && depth(end) + 1 != d) ++end; if (left == std::string::npos || end >= lines.size() || lines[i + 2] != tabs + "else") break;
+                lines[i].insert(mod + most.size() + 4, ")"); lines[i].insert(left + 3, "("); lines[i].insert(d + 3, "not ("); lines[i].insert(lines[i].size() - 5, ")");
+                lines[i + 2].clear(); lines[mid] = tabs + "else"; lines[end - 1] += " end break"; break;
+            }
+            // `x = a and "b" or c` came out as `if not a or not "b" then local x = c end`, without "b"
+            for (size_t i = 0; i + 2 < lines.size(); ++i)
+            {
+                const size_t d = depth(i); if (d == std::string::npos || lines[i].compare(d, 3, "if ")) continue;
+                const std::string tabs(d, '\t'), own = tabs + "\tlocal "; const size_t at = lines[i].rfind(" or not "), is = lines[i + 1].find(" = ");
+                if (at == std::string::npos || is == std::string::npos || !starts(lines[i + 1], own) || lines[i + 2] != tabs + "end") continue;
+                const std::string rest = lines[i].substr(at + 8), name = lines[i + 1].substr(own.size(), is - own.size()); const size_t n = rest.size(); if (n < 6 || rest.compare(n - 5, 5, " then")) continue;
+                const std::string value = rest.substr(0, n - 5); const bool text = value.size() > 1 && value[0] == '"' && value.find('"', 1) == value.size() - 1;
+                if ((!text && value.find_first_not_of("0123456789.") != std::string::npos) || name.find(',') != std::string::npos) continue;
+                lines[i] = tabs + name + " = " + value + " " + lines[i].substr(d, at - d) + " then"; lines[i + 1].erase(d + 1, 6);
+            }
             // `f12_local3` belongs to the file's 12th function, one that is only assigned lost its `local`
             std::vector<size_t> heads{ 0 }; std::map<int, std::set<std::string>> lost; std::vector<std::pair<size_t, std::string>> known;
             auto word = [](const std::string& s, size_t& p) { const size_t b = p; while (p < s.size() && (isalnum(static_cast<unsigned char>(s[p])) || s[p] == '_')) ++p; return s.substr(b, p - b); };
@@ -221,14 +249,17 @@ namespace codlui
                 static const char kText[] =
 #include "prelude.inl"
                     ;
-                return kText;
+                static const char kEnums[] =   // on its own, one literal holds 64 KB
+#include "enums.inl"
+                    ;
+                return std::string("Enum = {") + kEnums + "}\n" + kText;
             }
 
     const Game& T7()
     {
         // there is no gum pack, its panel would be an empty box
         static const Game game = [] { Game g = { "t7", "Call of Duty: Black Ops III", kEngineModels, kZero, t7::Prelude,
-            "if CoD.BubbleGumPackInGame then CoD.BubbleGumPackInGame.new = function() return LUI.UIElement.new() end end",
+            "if CoD.BubbleGumPackInGame then CoD.BubbleGumPackInGame.new = function() return LUI.UIElement.new() end end __consolecolors()",
             t7::IsCompiled, t7::FromCompiled, Mend, Start, Zombies, Cell, t7::Shaded, t7::OpenPictures, t7::FontFiles, "t7_hud_color_grad", "img_t7_hud_noise_urand" };
             g.data = Data; g.afterShow = "__objectives(m)"; return g; }();
         return game;

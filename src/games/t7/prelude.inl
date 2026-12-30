@@ -3,18 +3,6 @@ local nothing, set = function() end, setmetatable
 -- the four player colors, as the stock scoreboard has them
 local colors = { [0] = { 1, 1, 1 }, { 0.49, 0.81, 0.93 }, { 0.96, 0.79, 0.31 }, { 0.51, 0.92, 0.53 } }
 for n = 0, 3 do Dvar["cg_ScoresColor_Gamertag_" .. n] = { get = function() return colors[n][1], colors[n][2], colors[n][3], 1 end } end
--- A value that is not in the list only has to differ from the others of its enum
-local known = { LUIAlignment = { LUI_ALIGNMENT_NONE = 0, LUI_ALIGNMENT_LEFT = 1, LUI_ALIGNMENT_CENTER = 2, LUI_ALIGNMENT_CENTRE = 2, LUI_ALIGNMENT_RIGHT = 4, LUI_ALIGNMENT_TOP = 8, LUI_ALIGNMENT_MIDDLE = 16, LUI_ALIGNMENT_BOTTOM = 32 },
-CharacterGestureTypes = { GESTURE_TYPE_GOOD_GAME = 0, GESTURE_TYPE_THREATEN = 1, GESTURE_TYPE_BOAST = 2, GESTURE_TYPE_COUNT = 3 }, CharacterTauntTypes = { TAUNT_TYPE_FIRST_PLACE = 0, TAUNT_TYPE_COUNT = 1 },
-)LUA"
-#include "enums.inl"
-R"LUA(}
-Enum = setmetatable({}, { __index = function(t, name)
-    local own, n = known[name] or {}, -1
-    for _, v in pairs(own) do if v > n then n = v end end
-    local e = setmetatable(own, { __index = function(s, k) if type(k) ~= "string" then return nil end n = n + 1; rawset(s, k, n); return n end })
-    rawset(t, name, e); return e
-end })
 -- the map's prefix says which game this is
 local kind = string.sub(__dvar("ui_mapname") or "", 1, 3)
 Engine.IsMultiplayerGame = function() return kind == "mp_" end
@@ -25,7 +13,7 @@ Engine.GetCurrentMode = Engine.CurrentSessionMode
 Engine.SplitscreenNum = function() return 1 end
 Engine.SnapshotDeltaTime = function() return 0 end
 Engine.GetCurrentPlatform = function() return "pc" end
-__dvar("com_maxclients", 4); __dvar("cg_ScoresPing_Interval", 1); __dvar("ui_gametype", "zclassic"); __dvar("cg_development", false)
+__dvar("com_maxclients", 4); __dvar("cg_ScoresPing_Interval", 100); __dvar("ui_gametype", "zclassic"); __dvar("cg_development", false)
 __player = { playerName = "Tester", score = 500, scoreVisible = 1, rankNum = "1", clanAbbrev = "", clientNum = 0, playerConnected = 1, zombiePlayerIcon = "uie_t7_zm_hud_score_char1", playerScoreShown = 1 }
 Engine.GetPlayerListData = function(_, n) return n == 0 and __player or { clientNum = n, playerConnected = 0, score = 0, playerName = "", playerScoreShown = 0, scoreVisible = 0 } end
 Engine.GetPlayerNameForClientNum = function(_, n) return n == 0 and __player.playerName or "" end
@@ -43,6 +31,23 @@ function __scores(name, columns, values)
     __player.playerName = name; if #columns > 0 then __columns = columns end __values = values
     local row = Engine.GetModel(Engine.GetGlobalModel(), "scoreboard.team1.0")
     for _, k in ipairs({ "clientNum", "clientNumScoreInfoUpdated" }) do Engine.ForceNotifyModelSubscriptions(Engine.GetModel(row, k)) end
+end
+-- the match for the scoreboard, a score for each team's name
+Engine.GetScoreboardData = function()
+    local own, scores = Engine.GetModel(Engine.GetModelForController(0), "gameScore"), {}
+    for _, team in ipairs({ "FREE", "ALLIES", "AXIS", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE", "TEN", "ELEVEN", "TWELVE", "THIRTEEN", "FOURTEEN", "FIFTEEN", "SIXTEEN", "SEVENTEEN", "EIGHTEEN", "NEUTRAL", "SPECTATOR" }) do scores["TEAM_" .. team] = 0 end
+    for team, k in pairs({ TEAM_ALLIES = "alliesScore", TEAM_AXIS = "axisScore" }) do local m = Engine.GetModel(own, k); scores[team] = m and tonumber(Engine.GetModelValue(m)) or 0 end
+    return { mapName = __dvar("ui_mapname") or "", gametype = Engine.GetCurrentGameType(), teamCount = Engine.GetGametypeSetting("teamCount") or 1, xpScale = "1.000000", scores = scores }
+end
+Engine.GetCurrentTeamCount = function() return math.max(1, Engine.GetGametypeSetting("teamCount") or 1) end
+Engine.GetScoreboardTeamClientCount = function(team) local m = Engine.GetModel(Engine.GetGlobalModel(), "scoreboard.team" .. tostring(team) .. ".count"); return m and Engine.GetModelValue(m) or 0 end
+-- the teams by score, a mode without teams is one entry of team 0
+Engine.GetTeamPositions = function(_, most)
+    local count, scores, all = Engine.GetCurrentTeamCount(), Engine.GetScoreboardData().scores, {}
+    if count < 2 then return { { team = 0, score = scores.TEAM_FREE } } end
+    for n, name in ipairs({ "ALLIES", "AXIS", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE", "TEN", "ELEVEN", "TWELVE", "THIRTEEN", "FOURTEEN", "FIFTEEN", "SIXTEEN", "SEVENTEEN", "EIGHTEEN" }) do if n <= math.max(count, most or 0) then all[n] = { team = n, score = scores["TEAM_" .. name] } end end
+    table.sort(all, function(a, b) if a.score ~= b.score then return a.score > b.score end return a.team < b.team end)
+    return all
 end
 Engine.GetEquippedBubbleGumPack = function() return 0 end
 Engine.GetBubbleGumBuff = function(_, _, n) return n end
@@ -66,6 +71,7 @@ Engine.StructTableLookupString = function(name, key, value, field)
     return ""
 end
 Engine.GetGDTMapsTable = function() return {} end
+Engine.GetLuaCodeVersion = function() return 24 end
 Engine.GetCurrentGameType = function() return "zclassic" end
 -- the scoreboard's models are the engine's
 do
@@ -73,7 +79,7 @@ do
     for team = 1, 3 do Engine.SetModelValue(Engine.CreateModel(g, "scoreboard.team" .. team .. ".count"), team == 1 and 1 or 0) end
     for n = 0, 3 do   -- client -1 is an empty row
         local row, client = Engine.CreateModel(g, "scoreboard.team1." .. n), n == 0 and 0 or -1
-        for k, v in pairs({ clientNum = client, team = 1, clientNumScoreInfoUpdated = client, objective = 0, extra = 0, ping = 0 }) do Engine.SetModelValue(Engine.CreateModel(row, k), v) end
+        for k, v in pairs({ clientNum = client, team = 1, clientNumScoreInfoUpdated = client, objective = 0, extra = 0, ping = n == 0 and 4 or 0 }) do Engine.SetModelValue(Engine.CreateModel(row, k), v) end
     end
 end
 Engine.SetModelValue(Engine.CreateModel(Engine.GetGlobalModel(), "lobbyRoot.lobbyNetworkMode"), Enum.LobbyNetworkMode.LOBBY_NETWORKMODE_LIVE)   -- the ping column is for online matches
@@ -81,6 +87,68 @@ for _, k in ipairs({ "roundLimit", "scoreLimit", "roundsPlayed", "playerScore", 
     local m = Engine.CreateModel(Engine.GetModelForController(0), "gameScore." .. k); if Engine.GetModelValue(m) == nil then Engine.SetModelValue(m, 0) end
 end
 for _, k in ipairs({ "roundLimit", "scoreLimit" }) do Engine.SetModelValue(Engine.CreateModel(Engine.GetModelForController(0), "gameScore." .. k), Engine.GetGametypeSetting(k) or 0) end
+-- the three best of the winning team, on a tie or without teams of the whole board. The first call only makes the models
+Engine.UpdateTopPlayerUIModels = function(controller)
+    local own, g, first, list = Engine.GetModelForController(controller), Engine.GetGlobalModel(), false, {}
+    for n = 1, 3 do if not Engine.GetModel(own, "topPlayerInfo." .. n) then first = true Engine.CreateModel(own, "topPlayerInfo." .. n) end end
+    local best = Engine.GetTeamPositions(controller)
+    local teams = best[2] and best[1].score ~= best[2].score and { best[1].team } or { 0, 1, 2 }
+    for _, team in ipairs(first and {} or teams) do
+        for n = 0, Engine.GetScoreboardTeamClientCount(team) - 1 do
+            local m = Engine.GetModel(g, "scoreboard.team" .. team .. "." .. n .. ".clientNum")
+            local client = m and Engine.GetModelValue(m) or -1
+            if client >= 0 then list[#list + 1] = client end
+        end
+    end
+    local count = first and 3 or math.min(3, #list)
+    for n = 1, count do
+        local client, m = list[n], Engine.GetModel(own, "topPlayerInfo." .. n)
+        local v = { name = "", clanTag = "", score = "", xuid = "0", rank = "", rankIcon = "", selectedBg = -1 }
+        if client then
+            v = { name = Engine.GetPlayerNameForClientNum(controller, client) or "", clanTag = Engine.GetClanTagForClientNum(controller, client) or "", score = Engine.GetScoreboardColumnForClient(client, 0) or "",
+                xuid = Engine.GetXUID64(client), rank = Engine.GetRankStringForClient(controller, client) or "", rankIcon = Engine.GetRankIconForClient(controller, client) or "", selectedBg = 0 }
+        end
+        v.position = n
+        for k, x in pairs(v) do Engine.SetModelValue(Engine.CreateModel(m, k), x) end
+    end
+    return count
+end
+-- drawn into a texture for a model in the world, -1 brings it back to the screen
+Engine.SetupUI3DWindow = function() end
+__element.setUI3DWindow = function(e, window) if window == -1 then e:__away(false) else e:__away(true) end end
+-- no emblems here, what stands behind them shows
+__element.setupPlayerEmblemByXUID = function(e) e:setImage(RegisterImage("blacktransparent")) end
+-- the cards of other players: on the left with a heading, at the bottom for a kill
+for _, card in ipairs({ "playerCallout", "playerObituary" }) do
+    local m = Engine.CreateModel(Engine.GetModelForController(0), card)
+    for _, k in ipairs({ "heading", "playerName", "clanTag", "rank", "rankIcon", "prestige", "leagueRank", "leagueIcon", "selectedBg" }) do Engine.CreateModel(m, k) end
+    Engine.SetModelValue(Engine.CreateModel(m, "xuid"), "0")
+end
+Engine.UpdateCalloutPlayerData = function(controller, text, client)
+    local m = Engine.GetModel(Engine.GetModelForController(controller), "playerCallout")
+    for k, v in pairs({ heading = Engine.Localize(Engine.GetIString(text)), playerName = Engine.GetPlayerNameForClientNum(controller, client) or "", clanTag = Engine.GetClanTagForClientNum(controller, client) or "",
+        rank = Engine.GetRankStringForClient(controller, client) or "", rankIcon = Engine.GetRankIconForClient(controller, client) or "", selectedBg = 0, xuid = Engine.GetXUID64(client) }) do Engine.SetModelValue(Engine.CreateModel(m, k), v) end
+end
+-- the four scorestreaks, cheapest first. An empty place has no picture and no ammo
+for n = 0, 3 do
+    local m = Engine.CreateModel(Engine.GetModelForController(0), "killstreaks.killstreak" .. n)
+    for k, v in pairs({ rewardName = "", rewardImage = "", rewardAmmo = 0 }) do local f = Engine.CreateModel(m, k) if Engine.GetModelValue(f) == nil then Engine.SetModelValue(f, v) end end
+    for _, k in ipairs({ "rewardSlot", "momentumCost", "rewardQuantity" }) do Engine.CreateModel(m, k) end
+end
+do local m = Engine.CreateModel(Engine.GetModelForController(0), "rewardMomentum") if Engine.GetModelValue(m) == nil then Engine.SetModelValue(m, 0) end end
+-- text colors of the kill feed by number, the engine sends them once the scripts are loaded
+function __consolecolors()
+    local list = {}
+    for _, c in ipairs({ { 0, 0, 0 }, { 1, 0.2, 0.2 }, { 0, 1, 0 }, { 1, 1, 0.5 }, { 0, 0, 1 }, { 0, 1, 1 }, { 1, 0.36, 1 }, { 1, 1, 1 } }) do list[#list + 1] = { r = c[1], g = c[2], b = c[3], a = 1 } end
+    for _, own in ipairs({ "FriendlyBlue", "EnemyOrange" }) do local c = CoD.GetColorBlindColorForPlayer(0, own) list[#list + 1] = { r = c.r, g = c.g, b = c.b, a = 1 } end
+    if CoD.UpdateConsoleColors then CoD.UpdateConsoleColors({ controller = 0, colors = list }) end
+end
+-- not in a vehicle: messages wait as long as vehicleType is not an empty text
+for k, v in pairs({ vehicleType = "", isVehicleOwner = true, outOfRange = false, zoomed = false, ammo = 0, ammoReady = 1, speed = 0, remainingTime = 1, damage = 0, engineRPM = 0,
+    weaponRev = 0, pitch = 0, yaw = 0, roll = 0, altitude = 0, weaponHeat = 0, weaponOverheating = false, fullscreenFilter = 0,
+    ["partDestroyed.0"] = false, ["partDestroyed.1"] = false, ["missileLockedOn.0"] = false, ["missileLockedOn.1"] = false, ["missileLockedOn.2"] = false, ["missileLockedOn.3"] = false, ["missileLockedOn.4"] = false }) do
+    local m = Engine.CreateModel(Engine.GetModelForController(0), "vehicle." .. k); if Engine.GetModelValue(m) == nil then Engine.SetModelValue(m, v) end
+end
 -- the clip is at or below the weapon's warning share, the host works it out
 local function told(k) return Engine.GetModelValue(Engine.CreateModel(Engine.GetModelForController(0), "host." .. k)) end
 Engine.IsAmmoClipLow = function() return told("clipLow") == true end

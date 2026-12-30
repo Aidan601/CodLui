@@ -132,4 +132,4 @@ A map's scripts are not trusted: no files, no processes, no `debug`, no loading 
 
 ## Not there
 
-Black Ops 4: markers in the world. Bleed out bar, gadget slots, the scoreboard's rank icon.
+Black Ops 4: markers in the world. Black Ops III: emblems and portraits of players, screens on models in the world.

@@ -8,10 +8,13 @@ The extracted scripts are decompiled and some lost code. `Mend` in `src/games/t7
 - An empty `if` inside a loop was a `break`.
 - `Dvar[x].get( lost[x] )` is `Dvar[x]:get()`.
 - `x = a and b or c` lost the `else` around what follows it.
+- `x = a and "b" or c` became `if not a or not "b" then local x = c end`, "b" is lost when it is a text or a number. Three places, two of them are the scores of the round end banner.
 - `LUI.UIList.gainFocus` is empty in every dump, `__gainListFocus` in the prelude stands in for it.
 - A menu named `JumpScare-Tomb` was written as a field. It becomes `["JumpScare-Tomb"]`.
 - `LuaEnums` reads a field of its own table before the table exists. The field gets the value.
 - The perk lists lost an `else`: an owned perk was added and removed in the same pass.
+- Three queues of messages lost an `else` (`T7Hud.lua`, `ToastNotification.lua`, `ZmNotifBGB_ContainerFactory.lua`): a second message while one plays was an error. The compiled script has the jump.
+- The scorestreak meter (`ScrStk_Container.lua`) lost the brackets of `(i + max - 1) % max`, a `break`, and the body of an `if` came out behind it. Repaired after the compiled script.
 - An inner function got the parameter names of the outer one. In the queue of notices `element` then means the medal and not the queue, and a medal never goes away.
 
 ## Compiled scripts

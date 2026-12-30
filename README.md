@@ -4,7 +4,7 @@ Runs and draws the Lua HUDs (LUI) of Call of Duty games outside the game: the re
 
 | Label | Game | State |
 | ----- | ---- | ----- |
-| `t7` | Black Ops III | works: all 13 stock HUDs, scoreboard, hint strings, compiled scripts |
+| `t7` | Black Ops III | works: all 13 stock HUDs, scoreboard, minimap, markers in the world, messages, kill feed, scorestreaks, the end of a match, compiled scripts |
 | `t8` | Black Ops 4 | zombies HUD runs and draws, checked against screenshots |
 | `t9` | Black Ops Cold War | zombies and multiplayer HUD run from decompiled scripts and draw, each checked against a screenshot |
 
