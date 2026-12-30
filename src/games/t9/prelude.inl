@@ -161,7 +161,8 @@ do
     E.IsWeaponType = function() return false end
     E.GetLanguage = function() return "english" end
     E.ProfileFloat = function() return 0.5 end
-    if string.sub(__dvar("ui_mapname") or "", 1, 3) == "mp_" then __dvar("g_gametype", "tdm") end
+    local kind = string.sub(__dvar("ui_mapname") or "", 1, 3)
+    if kind == "mp_" then __dvar("g_gametype", "tdm") elseif kind == "wz_" then __dvar("g_gametype", "zsurvival") end
     local bundles = {}
     E.x64_2E00B2F29271C60B = function(name)    -- a script bundle by its name
         name = tostring(name or "")
@@ -289,7 +290,7 @@ do
     local map, spots, marks = E.CreateModel(host, "map"), {}, {}
     E.SetModelValue(E.CreateModel(map, "picture"), "")
     -- units a picture is wide, measured. Without a line 480, a quarter for each of its pixels
-    local widths = { zm_silver = 1688, zm_silver_underground = 1688, zm_gold = 1688, zm_gold_firebase = 3376, zm_platinum = 2251, zm_platinum_underground = 2251, zm_tungsten = 5700, zm_tungsten_underground = 1970 }
+    local widths = { zm_silver = 1688, zm_silver_underground = 1688, zm_gold = 1688, zm_gold_firebase = 3376, zm_platinum = 2251, zm_platinum_underground = 2251, zm_tungsten = 5700, wz_golova = 4138, wz_forest = 4269, wz_ski_slopes = 3768, wz_sanatorium = 4201, zm_tungsten_underground = 1970 }
     for _, field in ipairs({ "x", "y", "width" }) do E.CreateModel(map, field) end
     for n = 0, 15 do
         spots[n] = E.CreateModel(host, "spot" .. n)
@@ -299,7 +300,8 @@ do
         for _, field in ipairs({ "x", "y", "picture" }) do E.CreateModel(marks[n], field) end
     end
     local function get(m, field) return E.GetModelValue(E.CreateModel(m, field)) end
-    local zombies = string.sub(__dvar("ui_mapname") or "", 1, 3) == "zm_"
+    local kind = string.sub(__dvar("ui_mapname") or "", 1, 3)
+    local zombies = kind == "zm_" or kind == "wz_"
     local function tint(e, team)
         if team == -1 and zombies then e:setRGB(CoD.WZUtility.TeamPlayerColorForClientNum(0, 0)) return end
         local own = E.x64_613F6077C07BAAD8("factions").playerFactionTeamEnum:get()
@@ -316,11 +318,13 @@ do
         local yaw = E.GetModelForController(0).hudItems.yaw:get() or 0
         local c, s = math.cos(math.rad(yaw)), math.sin(math.rad(yaw))
         if name == "" then name = "i_compass_map_" .. tostring(E.GetCurrentMap()) end
-        wide = wide or widths[string.match(name, "^i_compass_map_(.*)")] or 480
+        local outbreak = string.find(name, "^i_compass_map_wz_")
+        local dim = outbreak and 0.9 or 1   -- its map is darker than the picture, measured
+        wide = wide or widths[string.match(name, "^i_compass_map_(.*)")] or outbreak and 4094 or 480
         for _, e in ipairs(maps) do
             e:__away(not x or not y)
             if x and y then
-                e:setImage(RegisterImage(name)) e:setMaterial(LUI.UIImage.GetCachedMaterial("codlui_map"))
+                e:setImage(RegisterImage(name)) e:setMaterial(LUI.UIImage.GetCachedMaterial("codlui_map")) e:setRGB(dim, dim, dim)
                 e:setShaderVector(0, x, y, 1 / wide, 16 / 9 / wide) e:setShaderVector(1, c, s, 310, kRadius) e:setShaderVector(2, 0, 0, 0, 1)
             end
         end
