@@ -290,7 +290,7 @@ do
     local map, spots, marks = E.CreateModel(host, "map"), {}, {}
     E.SetModelValue(E.CreateModel(map, "picture"), "")
     -- units a picture is wide, measured. Without a line 480, a quarter for each of its pixels
-    local widths = { zm_silver = 1688, zm_silver_underground = 1688, zm_gold = 1688, zm_gold_firebase = 3376, zm_platinum = 2251, zm_platinum_underground = 2251, zm_tungsten = 5700, wz_golova = 4138, wz_forest = 4269, wz_ski_slopes = 3768, wz_sanatorium = 4201, zm_tungsten_underground = 1970 }
+    local widths = { zm_silver = 1688, zm_silver_underground = 1688, zm_gold = 1688, zm_gold_firebase = 3376, zm_platinum = 2251, zm_platinum_underground = 2251, zm_tungsten = 5700, sr_golova = 4138, sr_forest = 4275, sr_ski = 3768, sr_sanatorium = 4212, zm_tungsten_underground = 1970 }
     for _, field in ipairs({ "x", "y", "width" }) do E.CreateModel(map, field) end
     for n = 0, 15 do
         spots[n] = E.CreateModel(host, "spot" .. n)
@@ -318,9 +318,11 @@ do
         local yaw = E.GetModelForController(0).hudItems.yaw:get() or 0
         local c, s = math.cos(math.rad(yaw)), math.sin(math.rad(yaw))
         if name == "" then name = "i_compass_map_" .. tostring(E.GetCurrentMap()) end
-        local outbreak = string.find(name, "^i_compass_map_wz_")
+        -- Outbreak has pictures of its own, sr_ is its short name
+        if __dvar("g_gametype") == "zsurvival" then name = string.gsub(string.gsub(name, "^i_compass_map_[wm][zp]_", "i_compass_map_sr_"), "_ski_slopes$", "_ski") end
+        local outbreak = string.find(name, "^i_compass_map_sr_")
         local dim = outbreak and 0.9 or 1   -- its map is darker than the picture, measured
-        wide = wide or widths[string.match(name, "^i_compass_map_(.*)")] or outbreak and 4094 or 480
+        wide = wide or widths[string.match(name, "^i_compass_map_(.*)")] or outbreak and 4098 or 480
         for _, e in ipairs(maps) do
             e:__away(not x or not y)
             if x and y then
