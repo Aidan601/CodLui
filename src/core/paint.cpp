@@ -179,7 +179,7 @@ float4 look(V i, bool lit)
     if (kind == 35)
     {
         // a ring v0.x wide and v0.y from the edge, v1 is the box, v2 the fade inside and outside
-        float2 one = (uv - edge.xy) / max(edge.zw - edge.xy, 1e-6), at2 = (one - 0.5) * v[1].xy, high = abs(v[1].xy * 0.5 - v[0].y), low = abs(v[1].xy * 0.5 - v[0].y - v[0].x); float o2 = dot(at2 * at2 / max(high * high, 1e-6), 1), i2 = dot(at2 * at2 / max(low * low, 1e-6), 1);
+        float2 one = (uv - edge.xy) / max(edge.zw - edge.xy, 1e-6), at2 = (one - 0.5) * v[1].xy, high = abs(v[1].xy * 0.5 - v[0].y), low = abs(v[1].xy * 0.5 - v[0].y - v[0].x); float o2 = dot(at2 * at2 / max(high * high, 1e-6), 1), i2 = min(low.x, low.y) < 1e-3 ? 1e6 : dot(at2 * at2 / (low * low), 1);   // a hole without height is none
         share2 = o2 > 1 || i2 < 1 ? 0 : (1 - soft((o2 - 1 + v[2].y) / max(v[2].y, 1e-6)).x) * soft((i2 - 1) / max(v[2].x, 1e-6)).x;
     }
     if (kind == 36)
