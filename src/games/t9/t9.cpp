@@ -89,8 +89,8 @@ namespace codlui
             return !brief.compare(0, 5, "MOUSE") && find("mousebutton" + brief.substr(5));   // the last one is assumed
         }
 
-        // The minimap is drawn by the engine, these two are our own for it
-        Material Shaded(const std::string& name) { static const Material map{ "codlui_map", 38, Over }, icon{ "codlui_icon", 39, Over }; return name == map.name ? map : name == icon.name ? icon : t8::Shaded(name); }
+        // The minimap is drawn by the engine, these are our own for it
+        Material Shaded(const std::string& name) { static const Material map{ "codlui_map", 38, Over }, icon{ "codlui_icon", 39, Over }, sweep{ "codlui_sweep", 40, Over }; return name == map.name ? map : name == icon.name ? icon : name == sweep.name ? sweep : t8::Shaded(name); }
 
         // Half their descent, measured on a screenshot at four sizes
         const char* const kOthers[] = { "notosanscjk_regular", nullptr };   // Chinese, Japanese and Korean letters

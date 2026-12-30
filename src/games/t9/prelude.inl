@@ -291,7 +291,7 @@ do
     E.SetModelValue(E.CreateModel(map, "picture"), "")
     -- units a picture is wide, measured. Without a line 480, a quarter for each of its pixels
     local widths = { zm_silver = 1688, zm_silver_underground = 1688, zm_gold = 1688, zm_gold_firebase = 3376, zm_platinum = 2251, zm_platinum_underground = 2251, zm_tungsten = 5700, sr_golova = 4138, sr_forest = 4275, sr_ski = 3768, sr_sanatorium = 4212, zm_tungsten_underground = 1970 }
-    for _, field in ipairs({ "x", "y", "width" }) do E.CreateModel(map, field) end
+    for _, field in ipairs({ "x", "y", "width", "sweep" }) do E.CreateModel(map, field) end
     for n = 0, 15 do
         spots[n] = E.CreateModel(host, "spot" .. n)
         for _, field in ipairs({ "x", "y" }) do E.CreateModel(spots[n], field) end
@@ -365,11 +365,23 @@ do
                 local info = shown and E.GetObjectiveInfo(E.GetObjectiveName(0, n))
                 icon("goal" .. n, info and info.x64_1AA8267261655DF1, kGoal, get(goal, "mapX"), get(goal, "mapY"), 0, get(goal, "team"), true)
             end
+            -- the line of a spy plane runs over the picture's width and a margin on both sides, its picture trails behind it over all icons
+            local at, box, thick = get(map, "sweep"), 310, 0.935
+            if not list.sweep then
+                list.sweep = LUI.UIImage.new(0.5, 0.5, -box / 2, box / 2, 0.5, 0.5, -box / 2, box / 2)
+                list.sweep:setImage(RegisterImage("compass_radarline")) list.sweep:setMaterial(LUI.UIImage.GetCachedMaterial("codlui_sweep")) list.sweep:setRGB(0.65, 0.65, 0.65) list.at:getParent():addElement(list.sweep)
+            end
+            list.sweep:__away(not (at and x and y))
+            if at and x and y then
+                local margin = box * (thick + math.sqrt(2)) / 2
+                local line = at * (wide + 2 * margin) - margin - x * wide
+                list.sweep:setShaderVector(0, 0.5127 - line / (box * thick), 0.5, 1 / (box * thick), 0) list.sweep:setShaderVector(1, c, s, box, kRadius)
+            end
         end
     end
     function __map(m)
         local function on(model, ...) for _, field in ipairs({ ... }) do m:subscribeToModel(E.CreateModel(model, field), draw, false) end end
-        on(map, "picture", "width", "x", "y") on(E.GetModelForController(0).hudItems, "yaw")
+        on(map, "picture", "width", "x", "y", "sweep") on(E.GetModelForController(0).hudItems, "yaw")
         for n = 0, 15 do on(spots[n], "x", "y", "yaw", "team", "picture", "size", "alpha", "client") on(marks[n], "x", "y", "picture") end
         for n = 0, 7 do on(E.CreateModel(host, "objective" .. n), "name", "state", "team", "mapX", "mapY") end
         draw()
