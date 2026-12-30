@@ -125,7 +125,7 @@ namespace codlui
 
     const Game& T8()
     {
-        using namespace t8; static const Game game = { "t8", "Call of Duty: Black Ops 4", kModels, kZero, Prelude, "", t7::IsCompiled, FromCompiled, Mend, Start, Zombies, Cell, Shaded, OpenPictures, FontFiles, "", "", File, kGlobals, 1080, kKeys, Hashed, "m:menuOpened(0, m)", 0, false, "interrupted_" };
+        using namespace t8; static const Game game = { "t8", "Call of Duty: Black Ops 4", kModels, kZero, Prelude, "", t7::IsCompiled, FromCompiled, Mend, Start, Zombies, Cell, Shaded, OpenPictures, FontFiles, "", "", File, kGlobals, 1080, kKeys, Hashed, "m:menuOpened(0, m)", 0, false, "interrupted_", nullptr, nullptr, 1, true };
         return game;
     }
 }

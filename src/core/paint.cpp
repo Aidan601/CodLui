@@ -96,7 +96,8 @@ float3 ghost(float2 uv, float2 at, int kind)
     if (kind == 14) [loop] for (int y = -5; y <= 5; ++y) [loop] for (int x = -5; x <= 5; ++x) sum += group(clamp(uv + o + by * float2(x, y), edge.xy, edge.zw)) / 121;
     return sum * v[1].x;
 }
-float4 look(V i)
+float3 toLight(float3 c) { return c <= 0.04045 ? c / 12.92 : pow(abs(c + 0.055) / 1.055, 2.4); }
+float4 look(V i, bool lit)
 {
     float2 uv = i.uv; int kind = (int)how.x; float2 at = i.p.xy + port.xy;
     [unroll] for (int n = 0; n < 4; ++n) { float3 q = float3(dot(cut[n * 3], float4(at, 1, 0)), dot(cut[n * 3 + 1], float4(at, 1, 0)), dot(cut[n * 3 + 2], float4(at, 1, 0))); if (n < (int)how.z) clip(q.z > 0 && all(q.xy >= 0) && all(q.xy <= q.z) ? 1 : -1); }
@@ -107,7 +108,11 @@ float4 look(V i)
         a = a * 2 - 1; float w = length(float2(ddx(a), ddy(a))), core = soft((a + w) / (2 * w)).x; if (kind == 21) return float4(i.c.rgb, i.c.a * core);
         if (kind == 24) { float line2 = soft((a + v[0].x + w) / (2 * w)).x; return float4(lerp(v[1].rgb, i.c.rgb, core), i.c.a * lerp(line2 * v[1].a, 1, core)); }
         float band = saturate(soft((a + w + v[0].x) / (2 * w + v[0].x)).x / (1 - v[1].x));
-        if (kind == 23) { float halo = (1 - core) * band, all = core + halo * v[2].a; return float4((core * i.c.rgb + halo * v[2].a * v[2].rgb) / max(all, 1e-4), i.c.a * all); }
+        if (kind == 23)
+        {
+            float halo = (1 - core) * band * v[2].a, all = core + halo; if (!lit) return float4((core * i.c.rgb + halo * v[2].rgb) / max(all, 1e-4), i.c.a * all);
+            return float4((core * toLight(i.c.rgb) + (1 - core) * toLight(band * v[2].a * v[2].rgb)) / max(all, 1e-4), i.c.a * all);   // the glow becomes light with its strength in it
+        }
         return float4(i.c.rgb, i.c.a * ((1 - core) * band + core * v[2].x));
     }
     if (kind == 6 || kind == 13 || kind == 14)
@@ -198,10 +203,10 @@ float4 look(V i)
     c.a *= share2; if (how.w > 0) c.rgb = lerp(1, c.rgb, c.a); if (how.w < 0) c.rgb *= c.a;
     return c;
 }
-float4 ps(V i) : SV_Target { return look(i); }
+float4 ps(V i) : SV_Target { return look(i, false); }
 float4 light(V i) : SV_Target                                               // for a target that turns light into color itself
 {
-    float4 c = look(i); c.rgb = c.rgb <= 0.04045 ? c.rgb / 12.92 : pow(abs(c.rgb + 0.055) / 1.055, 2.4); return c;
+    float4 c = look(i, true); if ((int)how.x != 23) c.rgb = toLight(c.rgb); return c;
 }
 )";
         struct Vertex { float x, y, w, u, v, c[4]; };
