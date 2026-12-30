@@ -187,7 +187,7 @@ float4 look(V i, bool lit)
         // a frame of v0 in the color v1 around the element's own
         float2 px = max(fwidth(uv), 1e-6), a = soft((uv - v[0].xy) / px) * soft((1 - v[0].xy - uv) / px); float mid = a.x * a.y; return lerp(float4(v[1].rgb, v[1].a * i.c.a), i.c, mid);
     }
-    if (kind == 38)
+    if (kind == 38 || kind == 40)
     {
         // a map about the point v0.xy, v0.zw of it for a unit, turned by the cosine and sine v1.xy, in a box of v1.z cut to the radius v1.w
         float2 at2 = (uv - 0.5) * v[1].z; share2 = saturate((v[1].w - length(at2)) / max(fwidth(at2.x) + fwidth(at2.y), 1e-4) * 2 + 0.5);
@@ -199,6 +199,7 @@ float4 look(V i, bool lit)
     if (kind == 12) c.rgb += (1 - v[0].x) * (dot(c.rgb, float3(0.299, 0.587, 0.114)) - c.rgb);
     if (kind == 19) { float x = clamp(uv.x, 0.01, 0.99), m = v[2].x; c *= lerp(v[0], v[1], x < m ? 0.5 * x / m : 0.5 + 0.5 * (x - m) / (1 - m)); }
     if (kind == 38 && (any(uv < 0) || any(uv > 1))) c.rgb = v[2].rgb;
+    if (kind == 40) c.rgb = pow(max(c.rgb, 0), 1 / 2.2);   // its picture holds light
     if (kind == 39) { float4 q = t.Sample(s, uv); c.rgb = q.g + (q.r - q.g) * i.c.rgb; }   // red stands for the team's color
     c.a *= share2; if (how.w > 0) c.rgb = lerp(1, c.rgb, c.a); if (how.w < 0) c.rgb *= c.a;
     return c;
