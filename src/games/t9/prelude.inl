@@ -295,7 +295,7 @@ do
     E.SetModelValue(E.CreateModel(map, "picture"), "")
     -- units a picture is wide, measured. Without a line 480, a quarter for each of its pixels
     local widths = { zm_silver = 1688, zm_silver_underground = 1688, zm_gold = 1688, zm_gold_firebase = 3376, zm_platinum = 2251, zm_platinum_underground = 2251, zm_tungsten = 5700, sr_golova = 4138, sr_forest = 4275, sr_ski = 3768, sr_sanatorium = 4212, zm_tungsten_underground = 1970 }
-    for _, field in ipairs({ "x", "y", "width", "sweep" }) do E.CreateModel(map, field) end
+    for _, field in ipairs({ "x", "y", "width", "sweep", "jammed" }) do E.CreateModel(map, field) end
     for n = 0, 15 do
         spots[n] = E.CreateModel(host, "spot" .. n)
         for _, field in ipairs({ "x", "y" }) do E.CreateModel(spots[n], field) end
@@ -343,9 +343,10 @@ do
             e:__away(not x or not y)
             if x and y then
                 e:setImage(RegisterImage(name)) e:setMaterial(LUI.UIImage.GetCachedMaterial("codlui_map")) e:setRGB(dim, dim, dim)
-                e:setShaderVector(0, x, y, 1 / wide, 16 / 9 / wide) e:setShaderVector(1, c, s, 310, kRadius) e:setShaderVector(2, 0, 0, 0, 1)
+                e:setShaderVector(0, x, y, 1 / wide, 16 / 9 / wide) e:setShaderVector(1, c, s, 310, kRadius) e:setShaderVector(2, 0, 0, 0, 1) e:setShaderVector(3, get(map, "jammed") or 0, 0, 0, 0)
             end
         end
+        local jammed = (get(map, "jammed") or 0) > 0        -- the noise covers all but the player
         for _, list in ipairs(items) do
             -- all are made in this order, the later lies above
             local function icon(key, picture, size, mx, my, turn, team, edge, look)
@@ -358,7 +359,7 @@ do
                 local flies = helicopters[picture]
                 if edge and far > kEdge then dx, dy, size = dx * kEdge / far, dy * kEdge / far, size * 2 / 3 end
                 if flies and far > kBox then dx, dy = dx * kBox / far, dy * kBox / far end
-                e:__away(not edge and not flies and far > kBox)
+                e:__away(jammed and key ~= "me" or not edge and not flies and far > kBox)
                 local cells = (flies or books[picture]) and 4 or 0
                 e:setShaderVector(0, cells, cells, 30, look and look.pulse and pulses(look.goal) and 1 or 0)
                 e:setImage(RegisterImage(picture)) e:setLeftRight(0.5, 0.5, dx - size / 2, dx + size / 2) e:setTopBottom(0.5, 0.5, dy - size / 2, dy + size / 2) e:setZRot(turn) if look then e:setRGB(look.r, look.g, look.b) else tint(e, team) end
@@ -395,7 +396,7 @@ do
                 list.sweep = LUI.UIImage.new(0.5, 0.5, -box / 2, box / 2, 0.5, 0.5, -box / 2, box / 2)
                 list.sweep:setImage(RegisterImage("compass_radarline")) list.sweep:setMaterial(LUI.UIImage.GetCachedMaterial("codlui_sweep")) list.sweep:setRGB(0.65, 0.65, 0.65) list.at:getParent():addElement(list.sweep)
             end
-            list.sweep:__away(not (at and x and y))
+            list.sweep:__away(jammed or not (at and x and y))
             if at and x and y then
                 local margin = box * (thick + math.sqrt(2)) / 2
                 local line = at * (wide + 2 * margin) - margin - x * wide
@@ -405,7 +406,7 @@ do
     end
     function __map(m)
         local function on(model, ...) for _, field in ipairs({ ... }) do m:subscribeToModel(E.CreateModel(model, field), draw, false) end end
-        on(map, "picture", "width", "x", "y", "sweep") on(E.GetModelForController(0).hudItems, "yaw")
+        on(map, "picture", "width", "x", "y", "sweep", "jammed") on(E.GetModelForController(0).hudItems, "yaw")
         for n = 0, 15 do on(spots[n], "x", "y", "yaw", "team", "picture", "size", "alpha", "client") on(marks[n], "x", "y", "picture") end
         for n = 0, 7 do on(E.CreateModel(host, "objective" .. n), "name", "state", "progress", "friendly", "enemy", "inside", "mapX", "mapY") end
         draw()

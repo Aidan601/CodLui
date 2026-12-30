@@ -97,6 +97,24 @@ float3 ghost(float2 uv, float2 at, int kind)
     return sum * v[1].x;
 }
 float3 toLight(float3 c) { return c <= 0.04045 ? c / 12.92 : pow(abs(c + 0.055) / 1.055, 2.4); }
+float3 toColor(float3 c) { c = saturate(c); return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055; }
+float chance(float a, float b) { return frac(sin(a * 12.9898 + b * 78.233) * 43758.5453); }
+// a jammed map: six shifted copies in grain, torn row by row, 15 times a second. `hard` is 1 for the full effect
+float4 jam(float2 uv, float2 at, float hard, float time)
+{
+    float tick = floor(time * 15), row = chance(at.y, tick) - 0.5; float4 c = t.SampleLevel(s, uv, 0); c.rgb = toLight(c.rgb);
+    float grain = chance(tick * uv.x, uv.y); float2 tear = float2(frac(uv.y * 2) < 0.5 ? 0 : -row, row) * hard * 0.004;
+    [loop] for (int n = 0; n < 6; ++n)
+    {
+        float r = chance(tick, n); float4 q = t.SampleLevel(s, uv + tear * n + (r - 0.5) * hard * float2(0.1, 0.077), 0); q.rgb = toLight(q.rgb);
+        c = lerp(c, q * (0.7 + r * 0.5), r < uv.x ? 1 - (1 - grain) * (1 - grain) : grain);
+    }
+    // half of the rows are darker, in bands of 6 that run
+    if ((frac(time * 15) * 12 + at.y) % 12 <= 6) c.rgb *= 1 - (row + 0.5) * 0.95 * min(1, hard * 10);
+    float w, h; t.GetDimensions(w, h); float2 o = frac(time) < 0.5 ? 0 : float2(0.59, 0.08) * hard * 0.5;
+    c.rgb += (toLight(t.SampleLevel(s, frac(at / float2(w, h) + o), 0).rgb) * 2 - 1) * hard * 0.06;
+    return float4(toColor(saturate(c.rgb) * 1.5), saturate(c.a * 1.5));
+}
 float4 look(V i, bool lit)
 {
     float2 uv = i.uv; int kind = (int)how.x; float2 at = i.p.xy + port.xy;
@@ -199,6 +217,7 @@ float4 look(V i, bool lit)
     if (kind == 31) c *= v[0].x; if (kind == 37) c *= v[1].x;
     if (kind == 12) c.rgb += (1 - v[0].x) * (dot(c.rgb, float3(0.299, 0.587, 0.114)) - c.rgb);
     if (kind == 19) { float x = clamp(uv.x, 0.01, 0.99), m = v[2].x; c *= lerp(v[0], v[1], x < m ? 0.5 * x / m : 0.5 + 0.5 * (x - m) / (1 - m)); }
+    if (kind == 38 && v[3].x > 0) c = jam(uv, at, v[3].x, how.y) * float4(1, 1, 1, i.c.a);
     if (kind == 38 && (any(uv < 0) || any(uv > 1))) c.rgb = v[2].rgb;
     if (kind == 40) c.rgb = pow(max(c.rgb, 0), 1 / 2.2);   // its picture holds light
     if (kind == 39) { float4 q = t.Sample(s, uv); c.rgb = q.g + (q.r - q.g) * (v[1].w > 0 && uv.x > 0.5 ? v[1].rgb : i.c.rgb); if (v[0].w > 0) c.a *= 1 - abs(frac(how.y) * 2 - 1); }   // red stands for the team's color
@@ -574,7 +593,7 @@ float4 light(V i) : SV_Target                                               // f
         {
             if (!view || out.size() + 6 > kMaxQuads * 6 || size_t(i.into) >= rooms.size() || (i.into && !rooms[size_t(i.into)].target)) return;
             const Room& in = rooms[size_t(i.into)]; const float tw = i.into ? float(in.target->w) : w, th = i.into ? float(in.target->h) : h, dx = i.into ? kIn - in.x : 0, dy = i.into ? kIn - in.y : 0; ID3D11ShaderResourceView* second = nullptr;
-            Effect fx{}; const bool group = i.of > 0; fx.how[0] = float(by.kind); fx.edge[2] = fx.edge[3] = 1; fx.how[3] = by.blend == Times ? 1.0f : by.blend == Less ? -1.0f : 0.0f; if (by.kind) memcpy(fx.v, i.shader, sizeof fx.v); if (by.kind == 3 || by.kind == 4 || by.kind == 39 || (by.kind >= 6 && by.kind <= 14 && i.shader[4][0] != 0)) fx.how[1] = float(time);
+            Effect fx{}; const bool group = i.of > 0; fx.how[0] = float(by.kind); fx.edge[2] = fx.edge[3] = 1; fx.how[3] = by.blend == Times ? 1.0f : by.blend == Less ? -1.0f : 0.0f; if (by.kind) memcpy(fx.v, i.shader, sizeof fx.v); if (by.kind == 3 || by.kind == 4 || by.kind == 38 || by.kind == 39 || (by.kind >= 6 && by.kind <= 14 && i.shader[4][0] != 0)) fx.how[1] = float(time);
             fx.port[0] = (i.into ? 0 : -x) - dx; fx.port[1] = (i.into ? 0 : -y) - dy; fx.port[2] = 1 / w; fx.port[3] = 1 / h;
             if (group)
             {
