@@ -84,6 +84,7 @@ E.GetWeaponGadgetIconAvailable = picture("ready")   -- a gadget that can be used
 E.GetWeaponGadgetIconUnavailable = picture("gone")
 E.x64_46277892F01D31E9 = function(name) return name end   -- a weapon by its name
 E.IsUnlimitedAmmoWeapon = function(name) return __weapons[name] ~= nil and __weapons[name].unlimited == true end
+E.IsSegmentedReloadWeapon = function(name) return __weapons[name] ~= nil and __weapons[name].segmented == true end   -- loads round by round
 E.GetHeroInfo = function(_, index) local name = __heroes[index] return name and { positionDraftPortrait = "ui_icon_hero_portrait_draft_" .. name } or {} end
 -- the mode of the map that runs, the lobby's scripts would ask the front end
 do
