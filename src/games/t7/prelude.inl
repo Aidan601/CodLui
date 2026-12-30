@@ -181,6 +181,39 @@ do
         e:subscribeToModel(E.CreateModel(map, "yaw"), draw, false)
     end
 end
+-- downed players in zombies: `host.down0` to `host.down3` tell where each one is on the screen. Facts: docs/t7.md "Downed players"
+do
+    local E, kWide, kHigh, kSide, kTop = Engine, 1280, 720, 120, 80
+    local host = E.CreateModel(E.GetModelForController(0), "host")
+    local function shrink(distance)                        -- eased twice, as the engine does it
+        local t = math.min(math.max((distance - 100) / 900, 0), 1)
+        t = t * t * (3 - 2 * t)
+        t = t <= 0.5 and 2 * t * t or 1 - 2 * (1 - t) * (1 - t)
+        return 0.5 - 0.3 * t
+    end
+    __element.setupBleedOutWidget = function(e, controller, n)
+        local own, down = e:getModel(), E.CreateModel(host, "down" .. n)
+        for field, value in pairs({ x = 0, y = 0, distance = 0, state = 0, clock = 1 }) do E.SetModelValue(E.CreateModel(down, field), value) end
+        local function get(field) return E.GetModelValue(E.CreateModel(down, field)) or 0 end
+        local function put(field, value) if own then E.SetModelValue(E.CreateModel(own, field), value) end end
+        local function place()
+            local state, dx, dy, scale, edge = get("state"), get("x") - kWide / 2, get("y") - kHigh / 2, 0.5, false
+            if state == 3 then dx, dy = 0, 0
+            else
+                local out = math.max(math.abs(dx) / (kWide / 2 - kSide), math.abs(dy) / (kHigh / 2 - kTop))
+                edge = state ~= 0 and out > 1
+                if edge then put("arrowAngle", math.deg(math.atan2(-dy, dx))) dx, dy, scale = dx / out, dy / out, 0.43 else scale = shrink(get("distance")) end
+            end
+            local x, y = kWide / 2 + dx, kHigh / 2 + dy
+            e:setLeftRight(true, false, x, x) e:setTopBottom(true, false, y, y) e:setScale(scale)
+            put("clockPercent", get("clock"))
+            if state < 2 then put("bleedOutPercent", get("clock")) end   -- in the game a script sets this one
+            put("stateFlags", state == 0 and 0 or 1 + (state >= 2 and 2 or 0) + (edge and 4 or 0))
+        end
+        for _, field in ipairs({ "x", "y", "distance", "state", "clock" }) do e:subscribeToModel(E.CreateModel(down, field), place, false) end
+        return n + 1 < 4                                   -- the script makes one more as long as this is true
+    end
+end
 -- LUI's own classes end at UIElement, below it is the engine
 function __ready()
     setmetatable(LUI.UIElement, { __index = function(_, k)
