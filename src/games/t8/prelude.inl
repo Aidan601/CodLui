@@ -13,6 +13,11 @@ E.GetCurrentPlatform = function() return "pc" end
 E.NumberToUInt64 = function(n) return n end
 E.XUIDToString = function(id) return id end   -- a player's id as text
 E.GetModelForClient = function(client) return E.CreateModel(E.GetGlobalModel(), "Clients." .. client) end   -- what is known of a client
+do   -- a player's name is the one in that player's model
+    local own = E.GetPlayerNameForClientNum
+    function E.GetPlayerNameForClientNum(c, n) if type(n) ~= "number" or n < 0 then return "" end local m = E.GetModel(E.GetModelForClient(n), "PlayerName"); local name = m and E.GetModelValue(m); return type(name) == "string" and name ~= "" and name or own(c, n) end
+    E.GetGamertagForClient = E.GetPlayerNameForClientNum
+end
 E.CreateModel(E.GetGlobalModel(), "Clients.0.team"):set(1)
 for _, k in ipairs({ "x64_7A7E3CD65E63086F", "getsignatureweapons", "x64_70B678B832BC9DC0", "x64_23841AB6604548A6", "x64_112E30D380C03F77", "getpendinginvites", "GetHeroList", "GetFriends", "GetTeamPositions", "GetUnlockableInfoByIndex", "GetGametypeSettings" }) do E[k] = function() return {} end end
 E.LobbyGetSessionClients = function() return { sessionClients = {} } end
