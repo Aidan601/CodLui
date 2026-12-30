@@ -64,6 +64,8 @@ What Black Ops Cold War added to the core, without effect on the others:
 5. The weapon's models first, then the visibility bits and `hudItems.playerSpawned`, see `t7.md`.
 6. `codlui_tick` and `codlui_draw` each frame, `codlui_set_*` when something changes.
 
+A script that does not run is taken from the next folder that has it. The print callback gets a line that names it and says why.
+
 ## What the host works out
 
 Some engine functions answer from the weapon or the match, which a HUD library does not know. The host writes these models:

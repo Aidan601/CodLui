@@ -28,7 +28,9 @@ namespace codlui
             // decompiled scripts write to names that were locals
             u.Run("DisableGlobals = function() end", out); u.Require("ui.uieditor.colorsets"); u.Require("ui.uieditor.soundsets"); u.Require("ui.T6.CoDBase"); u.Require("lua.Shared.LuaUtils"); u.Require("ui.uieditor.conditions"); if (!u.Run("CoD.SetupMode({ controller = 0, abbreviation = 'ZM' })", out)) { error = out; return false; }
             for (const char* m : { "ui.uieditor.datasources", "ui.T6.CoDMenu", "ui.uieditor.actions", "ui.uieditor.modifyFunctions", "ui.uieditor.menus.Core_UI_require", "ui_mp.T6.hud",
-                "ui.uieditor.menus.hud.HUD_ZM_require", "ui.uieditor.menus.hud.zm_patch_require", "ui.uieditor.menus.hud.T7Hud_zm_factory", "ui.uieditor.widgets.HUD.ZM_AmmoWidget.ZmAmmo_DpadAmmoNumbers" }) u.Require(m);
+                "ui.uieditor.menus.hud.HUD_ZM_require", "ui.uieditor.menus.hud.zm_patch_require", "ui.uieditor.widgets.HUD.ZM_AmmoWidget.ZmAmmo_DpadAmmoNumbers" }) u.Require(m);
+            // needs the zombies base, which other maps do not load
+            if (Zombies(u.map)) u.Require("ui.uieditor.menus.hud.T7Hud_zm_factory");
             if (!u.Run("local r = LUI.UIRoot.new('UIRootFull'); r:setLeftRight(true, true, 0, 0); r:setTopBottom(true, true, 0, 0); LUI.roots.UIRoot0 = r", out)) { error = out; return false; }
             return true;
         }
@@ -74,6 +76,24 @@ namespace codlui
                 size_t e = i; while (e < lines.size() && lines[e] != "end") ++e;
                 for (size_t k = i + 1; k < e; ++k) lines[k].clear();
                 lines[i] = "LUI.UIList.gainFocus = function ( list, event ) return __gainListFocus( list, event )"; break;
+            }
+            // a menu whose name is no Lua name, such as `JumpScare-Tomb`
+            for (std::string& s : lines)
+            {
+                const std::string head = "LUI.createMenu."; const size_t e = s.find(" = function"); if (!starts(s, head) || e == std::string::npos || e < head.size()) continue;
+                const std::string name = s.substr(head.size(), e - head.size()); if (name.find('-') != std::string::npos) s.replace(head.size() - 1, name.size() + 1, "[\"" + name + "\"]");
+            }
+            // a table's field that reads an earlier field of the same table takes its value
+            for (size_t i = 0; i < lines.size(); ++i)
+            {
+                if (!starts(lines[i], "local ") || lines[i].size() < 11 || lines[i].compare(lines[i].size() - 4, 4, " = {")) continue;
+                const std::string own = " = " + lines[i].substr(6, lines[i].size() - 10) + "."; std::map<std::string, std::string> fields;
+                for (size_t k = i + 1; k < lines.size() && lines[k] != "}"; ++k)
+                {
+                    const size_t is = lines[k].find(" = "); if (is == std::string::npos || depth(k) != 1 || lines[k].back() != ',') continue;
+                    if (!lines[k].compare(is, own.size(), own)) { const auto f = fields.find(lines[k].substr(is + own.size(), lines[k].size() - is - own.size() - 1)); if (f != fields.end()) lines[k].replace(is + 3, std::string::npos, f->second + ","); }
+                    fields[lines[k].substr(1, is - 1)] = lines[k].substr(is + 3, lines[k].size() - is - 4);
+                }
             }
             // the end of a notice means the queue, which the inner `element` hides
             for (std::string& s : lines)

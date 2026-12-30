@@ -41,6 +41,7 @@ int main(int argc, char** argv)
     ui.measure = [&](const std::string& font, const std::string& text, float height, float letters) { return painter.Measure(font, text, height, letters); }; ui.size = [&](const std::string& picture, float& w, float& h) { return painter.Size(picture, w, h); };
     std::map<std::string, std::string> words; { std::ifstream f(getenv("HUD_STRINGS") ? getenv("HUD_STRINGS") : ""); std::string line; while (std::getline(f, line)) { const size_t tab = line.find('\t'); if (tab != std::string::npos) words[line.substr(0, tab)] = line.substr(tab + 1); } }
     ui.localize = [&](const std::string& name) { const auto it = words.find(name); return it == words.end() ? name : it->second; };
+    ui.print = [](const std::string& text) { printf("print: %s\n", text.c_str()); };
     const bool open = ui.Open(error); printf("library: %s %s, %.0f ms, %zu errors\n", open ? "open" : "FAILED", error.c_str(), since(t), ui.Errors().size()); if (!open) { for (const auto& e : ui.Errors()) printf("  %s\n", e.c_str()); for (const auto& m : ui.Missing()) printf(" %s", m.first.c_str()); printf("\n"); return 1; }
     std::string out;
     ui.Run("local s = 0; for i = 1, 5 do for j = 1, 3 do if j == 2 then goto basicblock_1: end s = s + j end end; return s .. ' ' .. (6 | 1) .. ' ' .. (1 << 3 & 12) .. ' ' .. tostring(5 & 4 ~= 0)", out); printf("language: %s (20 7 8 true)\n", out.c_str());

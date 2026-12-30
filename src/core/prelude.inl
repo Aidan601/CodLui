@@ -15,6 +15,7 @@ function require(name)
             local ok, r = xpcall(f, trace)
             if ok then
                 if r ~= nil then loaded[key] = r end
+                if first then print(name .. ": another folder's script steps in, " .. string.match(tostring(first), "[^\n]*")) end
                 if key == "ui.lui.luielement" then __ready() end
                 return loaded[key]
             end
